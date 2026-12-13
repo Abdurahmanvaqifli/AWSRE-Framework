@@ -8,6 +8,11 @@ Two actions, like commercial invisible-watermark tools:
              -> download the protected photos
     Verify   suspect photo + original -> watermark found / not found
 
+Author record: Protect also writes who (typed name), when, which method and
+alpha into the PNG's metadata, signed with HMAC-SHA256 (core/provenance.py).
+Verify reads it from the photo alone, before the watermark check. It is
+lost when the file is re-saved, screenshotted or uploaded to social media.
+
 (The robust blind mode from research/robust_tiled and core/robust_watermark.py
 is no longer shown on the site; the code is kept for future work.)
 
@@ -42,6 +47,7 @@ from core.protect import (
     protect,
     verify,
 )
+from core.provenance import make_record, png_with_record, read_record
 from core.recommender import MODEL_SUMMARY, TRAINED_ALPHAS, TRAINED_METHODS
 from core.recommender import load_models as _load_models_uncached
 from i18n import t
@@ -88,8 +94,17 @@ def zip_bytes(entries) -> bytes:
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for entry in entries:
             stem = entry["name"].rsplit(".", 1)[0]
-            archive.writestr(f"{stem}_awsre.png", png_bytes(entry["result"].protected))
+            archive.writestr(f"{stem}_awsre.png", protected_png(entry))
     return buffer.getvalue()
+
+
+def protected_png(entry) -> bytes:
+    """The protected photo as PNG, with the signed author record attached
+    (core/provenance.py). The record is made once, when the photo is
+    protected, so its date is the protection time."""
+    if entry.get("png") is None:
+        entry["png"] = png_with_record(entry["result"].protected, entry["record"])
+    return entry["png"]
 
 
 def mark_preview(mark: np.ndarray) -> np.ndarray:
@@ -134,6 +149,136 @@ def custom_mark_input(key: str):
             )
         )
     return mark, logo is not None
+
+
+# ============================================================
+# AUTHOR RECORD (PNG metadata, core/provenance.py)
+# ============================================================
+
+METADATA_WARNING = (
+    "The record lives in the file, not in the pixels. A screenshot, re-saving "
+    "in another program, converting to JPEG, or uploading to social media "
+    "(Instagram, WhatsApp, Facebook...) usually deletes it. The invisible "
+    "watermark is what stays in the pixels.",
+    "Bu qeyd piksellərdə deyil, faylın içindədir. Ekran şəkli, başqa proqramda "
+    "yenidən yadda saxlama, JPEG-ə çevirmə və ya sosial şəbəkəyə yükləmə "
+    "(Instagram, WhatsApp, Facebook...) adətən onu silir. Piksellərdə qalan "
+    "hissə görünməz su nişanıdır.",
+)
+
+
+def format_local_time(check_or_none) -> str:
+    created = check_or_none.created_local if check_or_none else None
+    return created.strftime("%d.%m.%Y %H:%M:%S") + " (UTC+4)" if created else "—"
+
+
+def show_record_written(record: dict) -> None:
+    from core.provenance import BAKU, _parse_utc
+
+    created = _parse_utc(record["created_utc"]).astimezone(BAKU).strftime("%d.%m.%Y %H:%M:%S")
+    author = record["author"] or t("not given", "göstərilməyib")
+    st.info(
+        t(
+            "**Author record saved in the PNG:** {a} · {d} (UTC+4) · {m}, α = {al:g}",
+            "**PNG faylına müəllif qeydi yazıldı:** {a} · {d} (UTC+4) · {m}, α = {al:g}",
+        ).format(a=author, d=created, m=record["method"], al=record["alpha"])
+    )
+    st.caption(t(*METADATA_WARNING))
+
+
+def show_record_check(check) -> None:
+    st.markdown(t("#### Author record", "#### Müəllif qeydi"))
+    if not check.present:
+        st.warning(
+            t(
+                "This file carries no AWSRE author record.",
+                "Bu faylda AWSRE müəllif qeydi yoxdur.",
+            )
+        )
+        st.caption(
+            t(
+                "Either it was never protected on this site, or the metadata was "
+                "removed (screenshot, re-saving, JPEG, social media). The watermark "
+                "check below can still find the mark in the pixels.",
+                "Ya bu şəkil bu saytda qorunmayıb, ya da metadata silinib (ekran "
+                "şəkli, yenidən yadda saxlama, JPEG, sosial şəbəkə). Aşağıdakı su "
+                "nişanı yoxlaması nişanı yenə də piksellərdə tapa bilər.",
+            )
+        )
+        return
+    if check.broken:
+        st.error(
+            t(
+                "An AWSRE record is present but cannot be read: it was damaged or edited.",
+                "AWSRE qeydi var, amma oxunmur: zədələnib və ya dəyişdirilib.",
+            )
+        )
+        return
+
+    record = check.record
+    if check.signature_ok and check.pixels_ok:
+        st.success(t(
+            "This image carries an AWSRE record, unchanged since it was protected.",
+            "Bu şəkildə AWSRE qeydi var və qorunduqdan sonra dəyişdirilməyib.",
+        ))
+    elif check.signature_ok:
+        st.warning(t(
+            "The record is genuine, but the pixels were changed after protection "
+            "(edited, or re-encoded with the record copied over).",
+            "Qeyd orijinaldır, amma qorunduqdan sonra piksellər dəyişdirilib "
+            "(redaktə olunub və ya qeyd köçürülərək yenidən kodlanıb).",
+        ))
+    else:
+        st.error(t(
+            "The signature does not match: the record was edited or forged, "
+            "or written with a different key. Do not trust the details below.",
+            "İmza uyğun gəlmir: qeyd dəyişdirilib və ya saxtadır, ya da başqa "
+            "açarla yazılıb. Aşağıdakı məlumatlara etibar etməyin.",
+        ))
+
+    # Plain text, not st.metric: metric boxes cut long names and dates off.
+    details = [
+        (t("Author", "Müəllif"), record.get("author") or t("not given", "göstərilməyib")),
+        (t("Protected on", "Qorunma tarixi"), format_local_time(check)),
+        (t("Method", "Metod"), f"{record.get('method', '—')}, α = {float(record.get('alpha', 0)):g}"),
+    ]
+    for column, (label, value) in zip(st.columns([1.3, 1.3, 1]), details):
+        with column:
+            st.caption(label)
+            st.markdown(f"**{value}**")
+    if record.get("note"):
+        st.markdown(t("**Note:** ", "**Qeyd:** ") + str(record["note"]))
+
+    rows = [
+        (t("Signature (HMAC-SHA256)", "İmza (HMAC-SHA256)"),
+         t("valid", "düzgündür") if check.signature_ok else t("does not match", "uyğun gəlmir")),
+        (t("Pixels since protection", "Qorunmadan sonra piksellər"),
+         t("unchanged", "dəyişməyib") if check.pixels_ok else t("changed", "dəyişib")),
+        (t("Size when protected", "Qorunanda ölçü"), f"{record.get('width', '—')}×{record.get('height', '—')}"),
+    ]
+    if record.get("psnr_db") is not None:
+        rows.append(("PSNR", f"{record['psnr_db']:.2f} dB"))
+    st.dataframe(
+        [{t("Check", "Yoxlama"): name, t("Result", "Nəticə"): value} for name, value in rows],
+        hide_index=True,
+        use_container_width=True,
+    )
+    notes = [
+        t(
+            "The author name is what the person typed when protecting; the site "
+            "does not check identity.",
+            "Müəllif adı qorunma zamanı yazılan addır; sayt şəxsiyyəti yoxlamır.",
+        ),
+        t(*METADATA_WARNING),
+    ]
+    if not check.secret_key:
+        notes.append(t(
+            "The site runs with the demo signing key from its public code, so a "
+            "skilled person could forge a record. The owner can set a secret key.",
+            "Sayt açıq koddakı demo imza açarı ilə işləyir, ona görə bacarıqlı "
+            "biri qeydi saxtalaşdıra bilər. Sahib gizli açar təyin edə bilər.",
+        ))
+    st.caption(" ".join(notes))
 
 
 # ============================================================
@@ -507,7 +652,7 @@ def show_photo_details(index: int, entry) -> None:
     stem = entry["name"].rsplit(".", 1)[0]
     st.download_button(
         t("Download protected photo (PNG)", "Qorunmuş şəkli endir (PNG)"),
-        data=png_bytes(result.protected),
+        data=protected_png(entry),
         file_name=f"{stem}_awsre.png",
         mime="image/png",
         type="primary",
@@ -515,6 +660,7 @@ def show_photo_details(index: int, entry) -> None:
         key=f"home_protect_download_{index}",
     )
     st.caption(t("Keep the original: verification compares against it.", "Orijinalı saxlayın: yoxlama onunla müqayisə edir."))
+    show_record_written(entry["record"])
 
     show_metrics(awsre_row)
 
@@ -573,6 +719,29 @@ with protect_tab:
         accept_multiple_files=True,
         key="home_protect_photos",
     )
+    author_column, note_column = st.columns([1, 1.4])
+    with author_column:
+        protect_author = st.text_input(
+            t("Author (your name)", "Müəllif (adınız)"),
+            max_chars=120,
+            key="home_protect_author",
+            placeholder=t("e.g. Jane Doe", "məs. Abdurrahman Vaqifli"),
+        )
+    with note_column:
+        protect_note = st.text_input(
+            t("Note (optional)", "Qeyd (istəyə bağlı)"),
+            max_chars=200,
+            key="home_protect_note",
+            placeholder=t("e.g. © 2026, do not reuse", "məs. © 2026, icazəsiz istifadə olunmasın"),
+        )
+    st.caption(
+        t(
+            "Saved into the PNG file together with the date, time, method and α, "
+            "and shown in the Verify tab.",
+            "Tarix, saat, metod və α ilə birlikdə PNG faylına yazılır və "
+            "\"Yoxla\" bölməsində göstərilir.",
+        )
+    )
     protect_mark, _ = custom_mark_input("home_protect_logo")
 
     if st.button(
@@ -597,6 +766,11 @@ with protect_tab:
                     "mark": protect_mark,
                     "result": result,
                     "comparison": None,
+                    "record": make_record(
+                        result.protected, protect_author, protect_note,
+                        result.method, result.alpha, psnr=result.psnr,
+                    ),
+                    "png": None,
                 })
             progress.progress((position + 1) / len(photo_files))
         progress.empty()
@@ -683,6 +857,16 @@ with verify_tab:
             type=PHOTO_TYPES,
             key="home_verify_original",
         )
+
+    if suspect_file is not None:
+        show_record_check(read_record(suspect_file.getvalue()))
+        st.markdown(t("#### Invisible watermark", "#### Görünməz su nişanı"))
+        if original_file is None:
+            st.caption(t(
+                "Upload your original photo as well to look for the watermark in the pixels.",
+                "Su nişanını piksellərdə axtarmaq üçün orijinal şəklinizi də yükləyin.",
+            ))
+
     verify_mark, _ = custom_mark_input("home_verify_logo")
 
     if st.button(
