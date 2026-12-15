@@ -137,32 +137,37 @@ def test_csv_and_pdf_export(photo, embedded):
         assert pdf.startswith(b"%PDF")
 
 
-def test_equal_weights_match_unweighted_rule():
-    from core.recommender import select_utopia_candidate
+def test_priority_mode_is_weighted_sum():
+    """Dissertation eq. (3.3.4): argmin of the weighted sum of objectives
+    min-max normalised over all candidates; no weights -> eq. (3.3.3)."""
+    from core.recommender import select_by_priority, select_utopia_candidate
 
     rng = np.random.default_rng(3)
     objectives = rng.random((15, 3))
-    assert select_utopia_candidate(objectives)[0] == select_utopia_candidate(objectives, (2, 2, 2))[0]
+    w = np.array([0.5, 0.3, 0.2])
+    normalized = (objectives - objectives.min(0)) / (objectives.max(0) - objectives.min(0))
+    assert select_by_priority(objectives, w)[0] == int(np.argmin(normalized @ w))
+    assert select_utopia_candidate(objectives, w)[0] == select_by_priority(objectives, w)[0]
+    # scaling the weights does not change the choice (sum is normalised to 1)
+    assert select_by_priority(objectives, 10 * w)[0] == select_by_priority(objectives, w)[0]
 
 
-def test_weights_only_choose_among_pareto_points():
+def test_priority_picks_each_objective_and_stays_pareto():
     from core.recommender import select_utopia_candidate
 
-    # three Pareto points, each best on one objective, plus one dominated point
     objectives = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0], [2.0, 2.0, 2.0]])
-    assert select_utopia_candidate(objectives, (10, 1, 1))[0] == 0
-    assert select_utopia_candidate(objectives, (1, 10, 1))[0] == 1
-    assert select_utopia_candidate(objectives, (1, 1, 10))[0] == 2
-    mask = select_utopia_candidate(objectives, (1, 1, 10))[1]
-    assert mask.tolist() == [True, True, True, False]
+    assert select_utopia_candidate(objectives, (0.8, 0.1, 0.1))[0] == 0
+    assert select_utopia_candidate(objectives, (0.1, 0.8, 0.1))[0] == 1
+    assert select_utopia_candidate(objectives, (0.1, 0.1, 0.8))[0] == 2
+    assert select_utopia_candidate(objectives, (0.1, 0.1, 0.8))[1].tolist() == [True, True, True, False]
     with pytest.raises(ValueError):
         select_utopia_candidate(objectives, (0, 0, 0))
 
 
-def test_scenarios_and_explanation():
+def test_priority_picks_and_explanation():
     import pandas as pd
 
-    from core.priorities import SCENARIOS, explain_choice, scenario_picks
+    from core.priorities import explain_choice, priority_picks
     from core.recommender import pareto_mask
 
     candidates = pd.DataFrame({
@@ -175,25 +180,22 @@ def test_scenarios_and_explanation():
     })
     candidates["pareto_optimal"] = pareto_mask(candidates[["pred_clean_mse", "pred_mean_attack_ber",
                                                           "pred_embedding_time_seconds"]].to_numpy())
-    picks = scenario_picks(candidates)
-    assert len(picks) == len(SCENARIOS)
-    chosen = dict(zip(picks["scenario"], zip(picks["method"], picks["alpha"])))
-    assert chosen["medical"][1] == 10.0      # invisibility first -> weak alpha
-    assert chosen["copyright"][1] == 30.0    # robustness first -> strong alpha
+    picks = priority_picks(candidates, (0.1, 0.8, 0.1))
+    assert list(picks["rule"]) == ["none", "equal", "user"]
+    assert picks.iloc[2]["alpha"] == 30.0          # robustness first -> strong alpha
+    assert priority_picks(candidates, None)["rule"].tolist() == ["none", "equal"]
     facts = explain_choice(candidates, 1)
     assert facts.n_candidates == 4 and facts.ranks["robustness"] == 1
-    assert all(a.method in ("DCT", "DWT") for a in facts.alternatives)
 
 
 def test_privacy_report(embedded):
-    from core.privacy import privacy_report
+    from core.privacy import TABLE_4_7_1, privacy_report
 
-    report = privacy_report(embedded)
-    assert report.right_key_ber < 0.05
-    assert 0.4 < report.wrong_key_mean_ber < 0.6
-    assert report.wrong_key_min_ber > 0.30          # no wrong key passes detection
-    assert report.histogram_kl_bits >= 0 and report.dct_ac_kl_bits >= 0
-    assert report.jpeg90_dct_ac_kl_bits > 0
+    report = privacy_report(embedded)                 # DCT, alpha 15
+    assert report.right_original_ber < 0.05
+    assert report.detection_error_pct == TABLE_4_7_1["DCT"][15][0] == 7.7
+    svd = privacy_report(embed_luma(embedded.protected_rgb, default_mark(), "DCT-SVD", 15.0))
+    assert svd.wrong_original_ber > 0.3               # needs the real original (Table 4.7.2)
 
 
 def test_method_comparison_and_export(photo, embedded):
@@ -212,4 +214,26 @@ def test_method_comparison_and_export(photo, embedded):
                               predicted_ssim=0.98, predicted_mse=6.0, predicted_ber=0.1,
                               predicted_correlation=float("nan"), **measured)
     data = results_csv("S", "now", "p.png", {}, row, 45.0, None, rows, privacy_report(embedded)).decode("utf-8-sig")
-    assert "method_compare" in data and "wrong_key_mean_ber" in data
+    assert "method_compare" in data and "wrong_original_ber" in data
+
+
+def test_domain_priority_mode(photo):
+    from core.domain_priority import DOMAIN_ALPHAS, DOMAIN_CONTEXTS, DOMAIN_CONTEXTS_BY_KEY, choose_alpha, measure_alphas
+
+    # Table 3.2.1 weights sum to ~1
+    for context in DOMAIN_CONTEXTS:
+        assert sum(context.weights) == pytest.approx(1.0, abs=0.002)
+    rows = measure_alphas(photo, default_mark())
+    assert [r.alpha for r in rows] == list(DOMAIN_ALPHAS)
+    # stronger alpha: lower PSNR, fewer wrong bits
+    assert rows[0].psnr > rows[-1].psnr and rows[0].ber >= rows[-1].ber
+    medical = choose_alpha(rows, DOMAIN_CONTEXTS_BY_KEY["medical"])
+    satellite = choose_alpha(rows, DOMAIN_CONTEXTS_BY_KEY["satellite"])
+    best = max(medical.rows, key=lambda r: r.utility)
+    assert medical.alpha == best.alpha
+    for row in medical.rows:
+        assert all(0.0 <= z <= 1.0 for z in row.z)
+    # invisibility-heavy medical profile never picks a stronger alpha than natural images
+    natural = choose_alpha(rows, DOMAIN_CONTEXTS_BY_KEY["natural"])
+    assert medical.alpha <= natural.alpha
+    assert satellite.method == "BLOCK-SVD"

@@ -4,8 +4,8 @@ Every embedding method in the code, measured side by side on the same photo
 
 Only DCT, DWT and DCT-SVD are in the trained recommender (the dissertation's
 3-method models, decision 2026-11-15). DWT-SVD, Block-SVD and DCT-QIM are
-measured here for comparison only. DFT and an autoencoder are NOT
-implemented in this code base; the page lists them as future work.
+measured here for comparison only. DFT / DFT-DWT (dissertation 4.2.4) and
+the autoencoder (2.3) were separate experiments and are not in this code.
 
 Each strategy uses the same mark, key, alpha value, the 16 training attacks
 and seed 2026, so the numbers are comparable within this photo. Note that

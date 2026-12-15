@@ -1,99 +1,95 @@
 """
-Three levels of "hiding", each MEASURED on the user's photo (no Streamlit):
+The three levels of "hidden" from dissertation 4.7, for the user's photo
+(no Streamlit):
 
-    1. Visual invisibility      PSNR / WPSNR / SSIM of protected vs original
-    2. Statistical traces       how much first-order statistics change:
-                                luminance histogram and 8x8 block-DCT AC
-                                coefficient histogram (KL divergence, bits)
-    3. Key dependence           BER when the mark is read with wrong keys
+    1. Visual invisibility    PSNR / WPSNR / SSIM, measured on this photo
+    2. Statistical            NOT measurable on one photo: the dissertation's
+       undetectability        steganalysis result (Table 4.7.1: SPAM-type
+                              686-dimensional features, 800 clean / 800 marked
+                              images per method and alpha) is shown for the
+                              chosen method and alpha
+    3. Protection by secret   measured on this photo as in 4.7.2: extraction
+       information            with the right original vs a wrong original
+                              (another photo brought to the same size), plus
+                              the method's protection level (Table 4.7.3)
 
-What is NOT claimed, and the page says so: no trained steganalyser was run,
-so statistical undetectability is not claimed; the key is a small integer
-seed for XOR scrambling, not a cryptographic key; there is no defence
-against active attacks (removal, collusion, ambiguity / copy attacks).
+Not claimed (dissertation 4.7, introduction): cryptographic security, key
+recovery attacks, adaptive steganalysis, active adversarial attacks.
+The site's own XOR scrambling uses a fixed key that is in the public code,
+so it adds no secrecy; it only makes every embedded pattern ~50% ones.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
 
 import cv2
 import numpy as np
 
 from core.lab import Embedded, _extract, wpsnr
-from core.protect import scramble
 from watermarking.metrics import calculate_ber, calculate_psnr, calculate_ssim
 
-AC_RANGE = 50          # AC coefficients clipped to [-50, 50] for the histogram
-WRONG_KEYS = 50        # how many random wrong keys are tried
+# Dissertation Table 4.7.1: detection error P_E (%) / AUC, 800 carriers.
+TABLE_4_7_1: Dict[str, Dict[float, Tuple[float, float]]] = {
+    "BLOCK-SVD": {10: (36.1, 0.686), 15: (28.1, 0.793), 20: (22.8, 0.859), 25: (24.0, 0.835), 30: (22.3, 0.853)},
+    "DCT": {10: (9.4, 0.970), 15: (7.7, 0.975), 20: (6.0, 0.982), 25: (5.1, 0.985), 30: (4.3, 0.987)},
+    "DCT-QIM": {10: (13.1, 0.946), 15: (11.3, 0.960), 20: (9.2, 0.968), 25: (8.0, 0.973), 30: (7.0, 0.977)},
+    "DCT-SVD": {10: (22.4, 0.854), 15: (20.3, 0.877), 20: (18.8, 0.895), 25: (18.2, 0.896), 30: (17.8, 0.904)},
+    "DWT": {10: (18.3, 0.894), 15: (16.2, 0.909), 20: (15.6, 0.918), 25: (14.9, 0.923), 30: (14.4, 0.926)},
+    "DWT-SVD": {10: (15.4, 0.928), 15: (12.8, 0.946), 20: (11.1, 0.956), 25: (10.1, 0.962), 30: (8.6, 0.967)},
+}
 
-
-def _kl_bits(p_counts: np.ndarray, q_counts: np.ndarray) -> float:
-    """KL(P || Q) in bits with add-one smoothing (no empty bins)."""
-    p = (p_counts + 1.0) / (p_counts.sum() + p_counts.size)
-    q = (q_counts + 1.0) / (q_counts.sum() + q_counts.size)
-    return float(np.sum(p * np.log2(p / q)))
-
-
-def _block_dct_ac(luma: np.ndarray) -> np.ndarray:
-    height, width = (luma.shape[0] // 8) * 8, (luma.shape[1] // 8) * 8
-    blocks = luma[:height, :width].astype(np.float32) - 128.0
-    blocks = blocks.reshape(height // 8, 8, width // 8, 8).swapaxes(1, 2).reshape(-1, 8, 8)
-    coefficients = np.stack([cv2.dct(block) for block in blocks])
-    mask = np.ones((8, 8), dtype=bool)
-    mask[0, 0] = False          # drop DC
-    return np.rint(coefficients[:, mask]).ravel()
+# Dissertation Table 4.7.3: secret needed to extract and protection level.
+TABLE_4_7_3: Dict[str, Tuple[str, str, str, str]] = {
+    # method: (secret en, secret az, protection en, protection az)
+    "BLOCK-SVD": ("original image", "orijinal təsvir", "not recovered without the original", "orijinal olmadan bərpa olunmur"),
+    "DCT": ("none", "yoxdur", "no protection", "qoruma yoxdur"),
+    "DCT-QIM": ("secret key", "məxfi açar", "not recovered without the key", "açarsız bərpa olunmur"),
+    "DCT-SVD": ("original image", "orijinal təsvir", "not recovered without the original", "orijinal olmadan bərpa olunmur"),
+    "DWT": ("secret seed", "məxfi toxum", "not recovered without the seed", "toxumsuz bərpa olunmur"),
+    "DWT-SVD": ("original image", "orijinal təsvir", "partly recovered without the original",
+                "orijinal olmadan qismən bərpa olunur"),
+}
 
 
 @dataclass
 class PrivacyReport:
+    method: str
+    alpha: float
     psnr: float
     wpsnr: float
     ssim: float
-    histogram_kl_bits: float
-    dct_ac_kl_bits: float
-    right_key_ber: float
-    wrong_key_mean_ber: float
-    wrong_key_min_ber: float
-    wrong_keys_tried: int
-    # Yardstick: the same two statistics for a JPEG q90 save of the
-    # ORIGINAL (an everyday change nobody calls a watermark).
-    jpeg90_histogram_kl_bits: float
-    jpeg90_dct_ac_kl_bits: float
+    detection_error_pct: Optional[float]     # Table 4.7.1; None if not tested there
+    detection_auc: Optional[float]
+    right_original_ber: float                # measured on this photo
+    wrong_original_ber: float                # measured on this photo
 
 
-def privacy_report(embedded: Embedded, seed: int = 2026) -> PrivacyReport:
+def _wrong_original(shape) -> np.ndarray:
+    """Another photo brought to the same size (as in 4.7.2): scikit-image's
+    public-domain 'camera' picture."""
+    import skimage.data
+
+    other = np.asarray(skimage.data.camera(), dtype=np.uint8)
+    return cv2.resize(other, (shape[1], shape[0]), interpolation=cv2.INTER_AREA)
+
+
+def privacy_report(embedded: Embedded) -> PrivacyReport:
     original, marked = embedded.luma, embedded.marked_luma
-
-    hist_original = np.bincount(original.ravel(), minlength=256).astype(float)
-    hist_marked = np.bincount(marked.ravel(), minlength=256).astype(float)
-
-    bins = np.arange(-AC_RANGE, AC_RANGE + 2) - 0.5
-    ac_original = np.histogram(np.clip(_block_dct_ac(original), -AC_RANGE, AC_RANGE), bins=bins)[0].astype(float)
-    ac_marked = np.histogram(np.clip(_block_dct_ac(marked), -AC_RANGE, AC_RANGE), bins=bins)[0].astype(float)
-
-    _, encoded = cv2.imencode(".jpg", original, [cv2.IMWRITE_JPEG_QUALITY, 90])
-    jpeg = cv2.imdecode(encoded, cv2.IMREAD_GRAYSCALE)
-    hist_jpeg = np.bincount(jpeg.ravel(), minlength=256).astype(float)
-    ac_jpeg = np.histogram(np.clip(_block_dct_ac(jpeg), -AC_RANGE, AC_RANGE), bins=bins)[0].astype(float)
-
-    extracted = _extract(embedded, marked)               # scrambled bits read back
-    true_mark = scramble(embedded.bits, embedded.key)
-    right = float(calculate_ber(true_mark, scramble(extracted, embedded.key)))
-    generator = np.random.default_rng(seed)
-    wrong_keys = [int(k) for k in generator.integers(0, 2 ** 31 - 1, size=WRONG_KEYS) if int(k) != embedded.key]
-    wrong = [float(calculate_ber(true_mark, scramble(extracted, key))) for key in wrong_keys]
-
+    right = float(calculate_ber(embedded.bits, _extract(embedded, marked)))
+    wrong_embedded = Embedded(embedded.method, embedded.alpha, embedded.key, _wrong_original(original.shape),
+                              marked, embedded.bits, embedded.protected_rgb)
+    wrong = float(calculate_ber(embedded.bits, _extract(wrong_embedded, marked)))
+    stego = TABLE_4_7_1.get(embedded.method.upper(), {}).get(float(embedded.alpha))
     return PrivacyReport(
+        method=embedded.method,
+        alpha=embedded.alpha,
         psnr=float(calculate_psnr(original, marked)),
         wpsnr=wpsnr(original, marked),
         ssim=float(calculate_ssim(original, marked)),
-        histogram_kl_bits=_kl_bits(hist_original, hist_marked),
-        dct_ac_kl_bits=_kl_bits(ac_original, ac_marked),
-        right_key_ber=right,
-        wrong_key_mean_ber=float(np.mean(wrong)),
-        wrong_key_min_ber=float(np.min(wrong)),
-        wrong_keys_tried=len(wrong),
-        jpeg90_histogram_kl_bits=_kl_bits(hist_original, hist_jpeg),
-        jpeg90_dct_ac_kl_bits=_kl_bits(ac_original, ac_jpeg),
+        detection_error_pct=None if stego is None else stego[0],
+        detection_auc=None if stego is None else stego[1],
+        right_original_ber=right,
+        wrong_original_ber=wrong,
     )

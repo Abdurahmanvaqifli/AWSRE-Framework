@@ -1,27 +1,23 @@
 """
-Priorities of the application domain -> weights of AWSRE's three objectives
-(no Streamlit).
+AWSRE user-priority mode (dissertation 3.3, eq. 3.3.4) helpers (no Streamlit).
 
-The models predict exactly three objectives for every (method, alpha):
+The models predict three objectives for every (method, alpha):
 
-    invisibility  pred_clean_mse               (lower = less visible change)
-    robustness    pred_mean_attack_ber         (lower = mark survives attacks)
-    speed         pred_embedding_time_seconds  (lower = faster)
+    MSE   pred_clean_mse               (lower = less visible change)
+    BER   pred_mean_attack_ber         (lower = mark survives attacks)
+    time  pred_embedding_time_seconds  (lower = faster)
 
-The user's priorities are weights on these three. They never change the
-Pareto front (which strategies are not beaten on all three at once); they
-only change which Pareto-optimal strategy is closest to the ideal point.
-Equal weights are the dissertation's rule, and the 94.7% Pareto-hit result
-was measured with them.
+Without a priority AWSRE picks the Pareto-optimal strategy closest to the
+utopia point (eq. 3.3.3). With a priority vector w (w_k >= 0, sum 1) it
+picks the strategy with the smallest weighted sum of the objectives,
+min-max normalised over all candidates (eq. 3.3.4); with every w_k > 0 that
+strategy is always Pareto-optimal.
 
-The scenario weights below are design assumptions of this site (a reading
-of what each domain cares about), not values learned from data. The page
-shows them openly so they can be questioned.
+The application-domain contexts (medical, cultural heritage, ...) belong to
+the OTHER novelty, the domain-priority alpha selection: core/domain_priority.py.
 
-explain_choice() only reports numbers the models produced: where the
-chosen strategy ranks on each objective among the Pareto-optimal ones, and
-what the nearest alternatives would gain and lose. It does not say WHY the
-models predict what they predict.
+explain_choice() only reports numbers the models produced. It does not say
+WHY the models predict what they predict.
 """
 
 from __future__ import annotations
@@ -37,51 +33,6 @@ from core.recommender import OBJECTIVE_COLUMNS, select_utopia_candidate
 OBJECTIVE_KEYS = ("invisibility", "robustness", "speed")
 
 
-@dataclass(frozen=True)
-class Scenario:
-    key: str
-    weights: Tuple[float, float, float]   # invisibility, robustness, speed
-    name_en: str
-    name_az: str
-    reason_en: str
-    reason_az: str
-
-
-SCENARIOS: List[Scenario] = [
-    Scenario(
-        "balanced", (1.0, 1.0, 1.0),
-        "Balanced (dissertation rule)", "Balanslı (dissertasiya qaydası)",
-        "Equal weights: the rule the 94.7% Pareto-hit result was measured with.",
-        "Bərabər çəkilər: 94,7% Pareto nəticəsi bu qayda ilə ölçülüb.",
-    ),
-    Scenario(
-        "medical", (4.0, 1.0, 0.5),
-        "Medical image", "Tibbi təsvir",
-        "Diagnostic detail must not change, so invisibility dominates.",
-        "Diaqnostik detal dəyişməməlidir, ona görə görünməzlik üstündür.",
-    ),
-    Scenario(
-        "copyright", (1.0, 4.0, 0.5),
-        "Copyright", "Müəllif hüququ",
-        "The mark must survive copying and editing, so robustness dominates.",
-        "Nişan surətçıxarma və redaktədən sağ çıxmalıdır, ona görə dayanıqlılıq üstündür.",
-    ),
-    Scenario(
-        "social", (1.0, 3.0, 1.5),
-        "Social media", "Sosial şəbəkə",
-        "Platforms recompress photos and many photos are posted, so robustness, then speed.",
-        "Platformalar şəkli yenidən sıxır və çox şəkil paylaşılır: əvvəlcə dayanıqlılıq, sonra sürət.",
-    ),
-    Scenario(
-        "archive", (3.0, 2.0, 0.0),
-        "Archive", "Arxiv",
-        "Long-term quality and integrity matter; time does not.",
-        "Uzunmüddətli keyfiyyət və bütövlük vacibdir; vaxt vacib deyil.",
-    ),
-]
-SCENARIOS_BY_KEY: Dict[str, Scenario] = {s.key: s for s in SCENARIOS}
-
-
 def pick(candidates: pd.DataFrame, weights: Optional[Sequence[float]]) -> int:
     """Row index (position) of the strategy chosen with these weights, from
     the predictions already made (nothing is predicted again)."""
@@ -90,14 +41,18 @@ def pick(candidates: pd.DataFrame, weights: Optional[Sequence[float]]) -> int:
     return winner
 
 
-def scenario_picks(candidates: pd.DataFrame) -> pd.DataFrame:
-    """Which strategy each scenario would choose for this photo."""
+def priority_picks(candidates: pd.DataFrame, weights: Optional[Sequence[float]]) -> pd.DataFrame:
+    """The strategy chosen without a priority (3.3.3), with equal weights
+    (3.3.4, w = 1/3 each) and with the user's weights, from the same
+    predictions."""
     rows = []
-    for scenario in SCENARIOS:
-        row = candidates.iloc[pick(candidates, scenario.weights)]
+    for key, w in (("none", None), ("equal", (1.0, 1.0, 1.0)), ("user", weights)):
+        if key == "user" and w is None:
+            continue
+        row = candidates.iloc[pick(candidates, w)]
         rows.append({
-            "scenario": scenario.key,
-            "weights": scenario.weights,
+            "rule": key,
+            "weights": None if w is None else tuple(float(x) / sum(w) for x in w),
             "method": str(row["method"]),
             "alpha": float(row["alpha"]),
             "pred_clean_psnr": float(row["pred_clean_psnr"]),
