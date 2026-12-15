@@ -183,3 +183,33 @@ def test_scenarios_and_explanation():
     facts = explain_choice(candidates, 1)
     assert facts.n_candidates == 4 and facts.ranks["robustness"] == 1
     assert all(a.method in ("DCT", "DWT") for a in facts.alternatives)
+
+
+def test_privacy_report(embedded):
+    from core.privacy import privacy_report
+
+    report = privacy_report(embedded)
+    assert report.right_key_ber < 0.05
+    assert 0.4 < report.wrong_key_mean_ber < 0.6
+    assert report.wrong_key_min_ber > 0.30          # no wrong key passes detection
+    assert report.histogram_kl_bits >= 0 and report.dct_ac_kl_bits >= 0
+    assert report.jpeg90_dct_ac_kl_bits > 0
+
+
+def test_method_comparison_and_export(photo, embedded):
+    from core.methods_compare import ALL_METHODS, compare_methods
+    from core.privacy import privacy_report
+    from core.report import results_csv
+    from core.protect import StrategyMeasurement
+
+    rows = compare_methods(photo, default_mark(), [15.0])
+    assert {r.method for r in rows} <= set(ALL_METHODS) and len(rows) >= 3
+    assert all(r.in_recommender == (r.method in ("DCT", "DWT", "DCT-SVD")) for r in rows)
+    assert all(0 <= r.attacks_survived <= 16 and r.psnr > 20 for r in rows)
+
+    measured = measure_strategy(photo, default_mark(), "DCT", 15.0)
+    row = StrategyMeasurement(method="DCT", alpha=15.0, is_awsre=True, predicted_psnr=40.0,
+                              predicted_ssim=0.98, predicted_mse=6.0, predicted_ber=0.1,
+                              predicted_correlation=float("nan"), **measured)
+    data = results_csv("S", "now", "p.png", {}, row, 45.0, None, rows, privacy_report(embedded)).decode("utf-8-sig")
+    assert "method_compare" in data and "wrong_key_mean_ber" in data

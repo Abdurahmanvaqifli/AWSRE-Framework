@@ -39,6 +39,8 @@ def results_csv(
     awsre_row,
     wpsnr_value: float,
     sweep: Optional[Sequence] = None,
+    methods: Optional[Sequence] = None,
+    privacy=None,
 ) -> bytes:
     """One table, one row per value: section, item, parameter, predicted,
     measured, unit. Reads in Excel and pandas alike."""
@@ -68,6 +70,18 @@ def results_csv(
                          number(outcome.predicted_ber), number(outcome.ber), "BER"])
     for outcome in sweep or []:
         writer.writerow(["lab_attack", outcome.attack, f"{outcome.parameter:g}", "", number(outcome.ber), "BER"])
+    for r in methods or []:
+        tag = f"{r.method} a{r.alpha:g}"
+        writer.writerow(["method_compare", tag, "PSNR", "", number(r.psnr), "dB"])
+        writer.writerow(["method_compare", tag, "WPSNR", "", number(r.wpsnr), "dB"])
+        writer.writerow(["method_compare", tag, "SSIM", "", number(r.ssim), ""])
+        writer.writerow(["method_compare", tag, "mean_attack_BER_16", "", number(r.mean_attack_ber), "fraction"])
+        writer.writerow(["method_compare", tag, "attacks_survived_of_16", "", r.attacks_survived, ""])
+        writer.writerow(["method_compare", tag, "embed_seconds", "", number(r.embed_seconds), "s"])
+    if privacy is not None:
+        for name in ("histogram_kl_bits", "dct_ac_kl_bits", "jpeg90_histogram_kl_bits", "jpeg90_dct_ac_kl_bits",
+                     "right_key_ber", "wrong_key_mean_ber", "wrong_key_min_ber", "wrong_keys_tried"):
+            writer.writerow(["privacy", name, "", "", number(float(getattr(privacy, name))), ""])
     # utf-8-sig: Excel then opens Azerbaijani letters correctly.
     return buffer.getvalue().encode("utf-8-sig")
 
@@ -101,6 +115,8 @@ def results_pdf(
     difference_gain: float,
     attack_label,                    # callable(attack, parameter) -> str
     sweep: Optional[Sequence] = None,
+    methods: Optional[Sequence] = None,
+    privacy=None,
     found_threshold: float = 0.30,
 ) -> bytes:
     from fpdf import FPDF
@@ -246,6 +262,44 @@ def results_pdf(
             ],
             [80, 40, 60],
         )
+
+    if privacy is not None:
+        heading(_tr(az, "Hiding: three levels (measured)", "Gizlilik: üç səviyyə (ölçülüb)"))
+        table(
+            [_tr(az, "Level", "Səviyyə"), _tr(az, "Measure", "Ölçü"), _tr(az, "Value", "Dəyər")],
+            [
+                [_tr(az, "Visual", "Vizual"), "PSNR / WPSNR / SSIM", f"{privacy.psnr:.2f} dB / {privacy.wpsnr:.2f} dB / {privacy.ssim:.4f}"],
+                [_tr(az, "Statistical", "Statistik"), _tr(az, "Histogram KL (JPEG q90 ref.)", "Histoqram KL (JPEG q90 ist.)"),
+                 f"{privacy.histogram_kl_bits:.4f} ({privacy.jpeg90_histogram_kl_bits:.4f})"],
+                [_tr(az, "Statistical", "Statistik"), _tr(az, "DCT AC KL (JPEG q90 ref.)", "DCT AC KL (JPEG q90 ist.)"),
+                 f"{privacy.dct_ac_kl_bits:.4f} ({privacy.jpeg90_dct_ac_kl_bits:.4f})"],
+                [_tr(az, "Key", "Açar"), _tr(az, "BER right / wrong (mean, best)", "BER düzgün / səhv (orta, ən yaxşı)"),
+                 f"{privacy.right_key_ber:.1%} / {privacy.wrong_key_mean_ber:.1%}, {privacy.wrong_key_min_ber:.1%}"],
+            ],
+            [30, 70, 80],
+        )
+        paragraph(_tr(
+            az,
+            "Not claimed: cryptographic security, statistical undetectability against a trained "
+            "steganalyser, or defence against active attacks (removal, collusion, ambiguity).",
+            "İddia olunmur: kriptoqrafik təhlükəsizlik, öyrədilmiş steqanalizə qarşı statistik "
+            "aşkarlanmazlıq və ya aktiv hücumlara (silmə, kolluziya, qeyri-müəyyənlik) qarşı müdafiə.",
+        ))
+
+    if methods:
+        heading(_tr(az, "Method comparison (measured on this photo)", "Üsulların müqayisəsi (bu şəkildə ölçülüb)"))
+        table(
+            [_tr(az, "Method", "Üsul"), "α", "PSNR (dB)", "SSIM", _tr(az, "Mean BER", "Orta BER"),
+             _tr(az, "Survived/16", "Sağ qaldı/16"), _tr(az, "Recommender", "Tövsiyə modeli")],
+            [
+                [r.method, f"{r.alpha:g}", f"{r.psnr:.2f}", f"{r.ssim:.4f}", f"{r.mean_attack_ber:.1%}",
+                 str(r.attacks_survived), "✓" if r.in_recommender else ""]
+                for r in methods
+            ],
+            [30, 14, 26, 26, 28, 28, 28],
+        )
+        paragraph(_tr(az, "DFT and an autoencoder are not implemented (future work).",
+                      "DFT və avtokodlayıcı həyata keçirilməyib (gələcək iş)."))
 
     heading(_tr(az, "Reproduce this result", "Bu nəticəni təkrarlamaq"))
     paragraph(
