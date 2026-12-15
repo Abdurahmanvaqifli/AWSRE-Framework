@@ -10,3 +10,4 @@ scipy==1.15.2
 PyWavelets==1.8.0
 joblib==1.4.2
 huggingface_hub
+fpdf2==2.8.3

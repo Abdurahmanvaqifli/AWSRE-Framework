@@ -47,7 +47,22 @@ from core.protect import (
     protect,
     verify,
 )
+from core.lab import (
+    LAB_ATTACKS,
+    LAB_ATTACKS_BY_KEY,
+    attack_sweep,
+    comparison_frame,
+    difference_map,
+    embed_luma,
+    fingerprint_json,
+    new_session_id,
+    run_attack,
+    run_fingerprint,
+    wpsnr,
+)
+from core.protect import measure_strategy
 from core.provenance import make_record, png_with_record, read_record
+from core.report import now_local_text, results_csv, results_pdf
 from core.recommender import MODEL_SUMMARY, TRAINED_ALPHAS, TRAINED_METHODS
 from core.recommender import load_models as _load_models_uncached
 from i18n import t
@@ -61,6 +76,25 @@ except st.errors.StreamlitAPIException:
 TEAL = "#0A6C70"
 ORANGE = "#B0501F"
 PHOTO_TYPES = ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"]
+
+# Photos larger than this are refused (memory and time on the free server).
+MAX_PIXELS = 24_000_000
+
+# Demo photos bundled with scikit-image (public-domain / CC0 images), so the
+# site works without uploading anything, e.g. on a weak connection.
+SAMPLE_PHOTOS = {
+    "astronaut": ("Astronaut (512×512)", "Astronavt (512×512)"),
+    "coffee": ("Coffee cup (600×400)", "Qəhvə fincanı (600×400)"),
+    "chelsea": ("Cat (451×300)", "Pişik (451×300)"),
+    "rocket": ("Rocket (640×427)", "Raket (640×427)"),
+}
+
+
+@st.cache_data(show_spinner=False)
+def sample_photo(name: str) -> np.ndarray:
+    import skimage.data
+
+    return np.asarray(getattr(skimage.data, name)(), dtype=np.uint8)
 
 
 # ============================================================
@@ -120,6 +154,10 @@ def attack_label(attack: str, parameter: float) -> str:
         "rotation": t("Rotation {p:g}°", "Fırlatma {p:g}°"),
         "brightness": t("Brightness {p:+g}", "Parlaqlıq {p:+g}"),
         "contrast": t("Contrast {p:+g}", "Kontrast {p:+g}"),
+        "salt_pepper": t("Salt & pepper {p:.1%}", "Duz-istiot {p:.1%}"),
+        "scale": t("Scale ×{p:g}", "Miqyas ×{p:g}"),
+        "gamma": t("Gamma {p:g}", "Qamma {p:g}"),
+        "sharpen": t("Sharpen {p:g}", "Kəskinləşdirmə {p:g}"),
     }
     return labels.get(attack, attack + " {p:g}").format(p=parameter)
 
@@ -285,12 +323,21 @@ def show_record_check(check) -> None:
 # DETAIL SECTIONS FOR ONE PROTECTED PHOTO
 # ============================================================
 
-def show_metrics(awsre_row) -> None:
-    psnr_column, ssim_column, ber_column, corr_column = st.columns(4)
+def show_metrics(awsre_row, wpsnr_value: float) -> None:
+    psnr_column, wpsnr_column, ssim_column, ber_column, corr_column = st.columns(5)
     with psnr_column:
         st.metric("PSNR", f"{awsre_row.psnr:.1f} dB", help=t(
-            "Invisibility. Above ~40 dB the change cannot be seen.",
-            "Görünməzlik. ~40 dB-dən yuxarı dəyişiklik gözlə görünmür.",
+            "Peak signal-to-noise ratio: invisibility. Above ~40 dB the change cannot be seen.",
+            "Pik siqnal-küy nisbəti: görünməzlik. ~40 dB-dən yuxarı dəyişiklik gözlə görünmür.",
+        ))
+    with wpsnr_column:
+        st.metric("WPSNR", f"{wpsnr_value:.1f} dB", help=t(
+            "Weighted PSNR: errors in textured areas, where the eye notices them less, "
+            "count less (noise visibility function, Voloshynovskiy et al. 1999; D = 75, "
+            "3×3 window). Measured here only; the models do not predict it.",
+            "Çəkili PSNR: gözün az hiss etdiyi teksturlu sahələrdəki xətalar az sayılır "
+            "(küy görünürlüyü funksiyası, Voloshynovskiy və b. 1999; D = 75, 3×3 pəncərə). "
+            "Yalnız burada ölçülür; modellər onu proqnozlaşdırmır.",
         ))
     with ssim_column:
         st.metric("SSIM", f"{awsre_row.ssim:.3f}", help=t(
@@ -309,9 +356,9 @@ def show_metrics(awsre_row) -> None:
         ))
     st.caption(
         t(
-            "Measured on this photo: PSNR/SSIM against the original, BER and "
+            "Measured on this photo: PSNR/WPSNR/SSIM against the original, BER and "
             "correlation after the 16 attacks the models were trained on.",
-            "Bu şəkil üzərində ölçülüb: PSNR/SSIM orijinala görə, BER və "
+            "Bu şəkil üzərində ölçülüb: PSNR/WPSNR/SSIM orijinala görə, BER və "
             "korrelyasiya modellərin öyrədildiyi 16 hücumdan sonra.",
         )
     )
@@ -618,6 +665,336 @@ def update_entry(index: int, **changes) -> None:
     st.session_state["home_protect_batch"] = batch
 
 
+# ============================================================
+# VISUAL CHECK, ATTACK LAB, EXPORT AND REPRODUCIBILITY
+# ============================================================
+
+def entry_embedded(entry):
+    """The chosen strategy embedded once more (deterministic: identical to
+    the protected photo), kept for the attack lab. Not stored in the batch,
+    only cached per session, so the session holds one copy."""
+    cache = st.session_state.setdefault("home_embedded_cache", {})
+    key = entry["session_id"]
+    if key not in cache:
+        cache.clear()
+        cache[key] = embed_luma(entry["original"], entry["mark"], entry["result"].method, entry["result"].alpha)
+    return cache[key]
+
+
+def show_visual_check(index: int, entry, embedded) -> None:
+    slider_tab, difference_tab = st.tabs(
+        [t("Original ↔ protected", "Orijinal ↔ nişanlı"), t("Difference map", "Fərq xəritəsi")]
+    )
+    with slider_tab:
+        position = st.slider(
+            t("Divider position", "Bölücü xəttin yeri"),
+            0, 100, 50,
+            format="%d%%",
+            key=f"home_compare_divider_{index}",
+            help=t(
+                "Left of the white line: original. Right: protected.",
+                "Ağ xəttin solunda orijinal, sağında nişanlı şəkil.",
+            ),
+        )
+        st.image(
+            comparison_frame(entry["original"], entry["result"].protected, position / 100),
+            caption=t("Left: original · Right: protected", "Sol: orijinal · Sağ: nişanlı"),
+            use_container_width=True,
+        )
+    with difference_tab:
+        heat, gain, largest = difference_map(embedded.luma, embedded.marked_luma)
+        st.image(heat, use_container_width=True)
+        st.caption(
+            t(
+                "|protected − original| on the luminance channel, where the mark lives. "
+                "The largest change is {m:.0f} grey levels out of 255; the map is amplified "
+                "×{g:.0f} so it can be seen at all. Bright = changed more.",
+                "İşarənin yerləşdiyi parlaqlıq kanalında |nişanlı − orijinal|. Ən böyük "
+                "dəyişiklik 255 səviyyədən {m:.0f} səviyyədir; xəritə ümumiyyətlə görünsün "
+                "deyə ×{g:.0f} gücləndirilib. Parlaq = daha çox dəyişib.",
+            ).format(m=largest, g=gain)
+        )
+
+
+ATTACK_UNITS = {
+    "jpeg": ("JPEG quality (100 = best)", "JPEG keyfiyyəti (100 = ən yaxşı)"),
+    "gaussian_noise": ("Noise σ (share of 0–255)", "Küy σ (0–255 aralığının payı)"),
+    "salt_pepper": ("Share of pixels turned black/white", "Qara/ağ olan piksellərin payı"),
+    "gaussian_blur": ("Blur kernel size (px, odd)", "Bulanıqlıq nüvəsi (px, tək)"),
+    "scale": ("Shrink factor, then enlarged back", "Kiçiltmə əmsalı, sonra geri böyüdülür"),
+    "crop": ("Share of width/height kept (centre)", "Saxlanan en/hündürlük payı (mərkəz)"),
+    "rotation": ("Rotation angle (degrees)", "Fırlatma bucağı (dərəcə)"),
+    "brightness": ("Brightness shift (grey levels)", "Parlaqlıq sürüşməsi (boz səviyyə)"),
+    "contrast": ("Contrast change", "Kontrast dəyişikliyi"),
+    "gamma": ("Gamma (1 = unchanged)", "Qamma (1 = dəyişməz)"),
+    "sharpen": ("Sharpening strength", "Kəskinləşdirmə gücü"),
+}
+
+ATTACK_NAMES = {
+    "jpeg": ("JPEG compression", "JPEG sıxma"),
+    "gaussian_noise": ("Gaussian noise", "Gauss küyü"),
+    "salt_pepper": ("Salt & pepper noise", "Duz-istiot küyü"),
+    "gaussian_blur": ("Blur", "Bulanıqlıq"),
+    "scale": ("Scaling", "Miqyaslama"),
+    "crop": ("Cropping", "Kəsmə"),
+    "rotation": ("Rotation", "Fırlatma"),
+    "brightness": ("Brightness", "Parlaqlıq"),
+    "contrast": ("Contrast", "Kontrast"),
+    "gamma": ("Gamma", "Qamma"),
+    "sharpen": ("Sharpening", "Kəskinləşdirmə"),
+}
+
+
+def advice_when_lost(attack: str) -> str:
+    if attack in ("crop", "rotation"):
+        return t(
+            "These methods read the mark block by block, so any shift or turn of the "
+            "pixel grid loses it. Before checking, bring the copy back to the original "
+            "framing; if you know the final size (e.g. Instagram), crop the photo to it "
+            "first and protect it afterwards.",
+            "Bu üsullar nişanı blok-blok oxuyur, ona görə piksel torunun istənilən "
+            "sürüşməsi və ya fırlanması onu itirir. Yoxlamadan əvvəl nüsxəni orijinal "
+            "kadra qaytarın; son ölçünü bilirsinizsə (məs. Instagram), şəkli əvvəlcə "
+            "ona kəsin, sonra qoruyun.",
+        )
+    if attack == "scale":
+        return t(
+            "Too much detail was lost when the photo was shrunk. Protect the photo at "
+            "the size it will be published, or compare a stronger α below.",
+            "Şəkil kiçildiləndə həddən çox detal itdi. Şəkli dərc olunacağı ölçüdə "
+            "qoruyun və ya aşağıda daha güclü α ilə müqayisə edin.",
+        )
+    return t(
+        "Try a stronger α or another method with \"Compare\" above (a stronger α is "
+        "more robust but slightly more visible), then test this attack again.",
+        "Yuxarıdakı \"Müqayisə et\" ilə daha güclü α və ya başqa üsulu sınayın (güclü α "
+        "daha dayanıqlıdır, amma bir az daha görünür), sonra bu hücumu yenidən yoxlayın.",
+    )
+
+
+def show_attack_lab(index: int, entry, embedded) -> None:
+    st.caption(
+        t(
+            "Attack the protected photo yourself. Everything is measured on this "
+            "photo with AWSRE's strategy ({m}, α = {a:g}); random attacks use the fixed "
+            "seed 2026, so the same setting always gives the same result.",
+            "Nişanlı şəkli özünüz hücuma məruz qoyun. Hər şey bu şəkil üzərində AWSRE "
+            "strategiyası ({m}, α = {a:g}) ilə ölçülür; təsadüfi hücumlar sabit 2026 "
+            "toxumundan istifadə edir, ona görə eyni ayar həmişə eyni nəticəni verir.",
+        ).format(m=embedded.method, a=embedded.alpha)
+    )
+    attack_column, strength_column = st.columns([1, 1.4])
+    with attack_column:
+        attack_key = st.selectbox(
+            t("Attack", "Hücum"),
+            [a.key for a in LAB_ATTACKS],
+            format_func=lambda k: t(*ATTACK_NAMES[k]),
+            key=f"home_lab_attack_{index}",
+        )
+    spec = LAB_ATTACKS_BY_KEY[attack_key]
+    with strength_column:
+        is_int = float(spec.step).is_integer() and float(spec.minimum).is_integer()
+        cast = int if is_int else float
+        parameter = st.slider(
+            t(*ATTACK_UNITS[attack_key]),
+            cast(spec.minimum), cast(spec.maximum), cast(spec.default), cast(spec.step),
+            key=f"home_lab_strength_{index}_{attack_key}",
+        )
+
+    outcome = run_attack(embedded, attack_key, float(parameter))
+    image_column, mark_column, result_column = st.columns([1.6, 1, 1.2])
+    with image_column:
+        st.image(
+            outcome.attacked_luma,
+            caption=t("Attacked copy (luminance)", "Hücumlu nüsxə (parlaqlıq)"),
+            use_container_width=True,
+        )
+    with mark_column:
+        st.image(mark_preview(outcome.extracted_mark), caption=t("Extracted mark", "Çıxarılan nişan"), width=128)
+        st.image(mark_preview(entry["mark"]), caption=t("Embedded mark", "Yerləşdirilən nişan"), width=128)
+    with result_column:
+        st.metric(
+            t("Wrong bits (BER)", "Səhv bitlər (BER)"),
+            f"{outcome.ber:.1%}",
+            help=t(
+                "Share of the 1,024 bits read back wrong. 0% = perfect; ~50% = chance, the mark is gone.",
+                "Geri oxunan 1 024 bitdən səhv olanların payı. 0% = mükəmməl; ~50% = təsadüf, nişan itib.",
+            ),
+        )
+        psnr_text = "∞" if outcome.psnr_attacked == float("inf") else f"{outcome.psnr_attacked:.1f} dB"
+        st.metric(
+            t("Attack strength (PSNR)", "Hücumun gücü (PSNR)"),
+            psnr_text,
+            help=t(
+                "PSNR of the attacked copy against the protected photo: lower = the attack changed the photo more.",
+                "Hücumlu nüsxənin nişanlı şəklə görə PSNR-i: aşağı = hücum şəkli daha çox dəyişib.",
+            ),
+        )
+        if outcome.found:
+            st.success(t("Detected", "Aşkarlandı"))
+        else:
+            st.error(t("Not detected", "Aşkarlanmadı"))
+    if not outcome.found:
+        st.info(advice_when_lost(attack_key))
+    st.caption(
+        t(
+            "Detected = at most {th:.0%} of the bits wrong, the same rule as Verify "
+            "(with no watermark ~50% are wrong).",
+            "Aşkarlandı = bitlərin ən çox {th:.0%}-i səhvdir, \"Yoxla\" ilə eyni qayda "
+            "(su nişanı olmadıqda ~50%-i səhv olur).",
+        ).format(th=FOUND_BER_THRESHOLD)
+    )
+
+    if st.button(
+        t("Run all attacks (table)", "Bütün hücumları işə sal (cədvəl)"),
+        use_container_width=True,
+        key=f"home_lab_sweep_{index}",
+    ):
+        with st.spinner(t("Running every attack...", "Bütün hücumlar tətbiq olunur...")):
+            update_entry(index, sweep=attack_sweep(embedded))
+        entry = st.session_state["home_protect_batch"]["entries"][index]
+
+    if entry.get("sweep"):
+        sweep = entry["sweep"]
+        table = pd.DataFrame(
+            [
+                {
+                    t("Attack", "Hücum"): t(*ATTACK_NAMES[o.attack]),
+                    t("Setting", "Ayar"): attack_label(o.attack, o.parameter),
+                    "BER": f"{o.ber:.1%}",
+                    t("Result", "Nəticə"): ("✅ " + t("detected", "aşkarlandı")) if o.found
+                    else ("❌ " + t("not detected", "aşkarlanmadı")),
+                }
+                for o in sweep
+            ]
+        )
+        st.dataframe(table, hide_index=True, use_container_width=True)
+        survived = sum(o.found for o in sweep)
+        st.caption(
+            t(
+                "Survived {k} of {n} attack settings. Rotation and cropping are a known "
+                "limit of these methods (see Limitations).",
+                "{n} hücum ayarından {k}-də sağ qaldı. Fırlatma və kəsmə bu üsulların "
+                "məlum məhdudiyyətidir (bax: Məhdudiyyətlər).",
+            ).format(k=survived, n=len(sweep))
+        )
+
+
+def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
+    awsre_row = next(row for row in entry["comparison"] if row.is_awsre)
+    fingerprint = entry["fingerprint"]
+    stem = entry["name"].rsplit(".", 1)[0]
+    st.markdown(
+        t("Session number: **{s}** · {c}", "Sessiya nömrəsi: **{s}** · {c}").format(
+            s=entry["session_id"], c=entry["created_local"]
+        ),
+        help=t(
+            "Quote this number in the dissertation; the CSV and PDF carry it together with "
+            "everything needed to repeat the result.",
+            "Bu nömrəni dissertasiyada istinad üçün göstərin; CSV və PDF onu nəticəni "
+            "təkrarlamaq üçün lazım olan hər şeylə birlikdə saxlayır.",
+        ),
+    )
+    png_column, csv_column, pdf_column = st.columns(3)
+    with png_column:
+        st.download_button(
+            t("Protected photo (PNG)", "Nişanlı şəkil (PNG)"),
+            data=protected_png(entry),
+            file_name=f"{stem}_awsre.png",
+            mime="image/png",
+            use_container_width=True,
+            key=f"home_export_png_{index}",
+        )
+    with csv_column:
+        st.download_button(
+            t("Results (CSV)", "Nəticələr (CSV)"),
+            data=results_csv(
+                entry["session_id"], entry["created_local"], entry["name"], fingerprint,
+                awsre_row, wpsnr_value, entry.get("sweep"),
+            ),
+            file_name=f"{entry['session_id']}.csv",
+            mime="text/csv",
+            use_container_width=True,
+            key=f"home_export_csv_{index}",
+        )
+    with pdf_column:
+        if st.button(t("Prepare PDF report", "PDF hesabatı hazırla"), use_container_width=True, key=f"home_export_pdf_make_{index}"):
+            heat, gain, _ = difference_map(embedded.luma, embedded.marked_luma)
+            with st.spinner(t("Writing the PDF...", "PDF yazılır...")):
+                pdf = results_pdf(
+                    az=t("en", "az") == "az",
+                    session_id=entry["session_id"],
+                    created_local=entry["created_local"],
+                    photo_name=entry["name"],
+                    fingerprint=fingerprint,
+                    awsre_row=awsre_row,
+                    wpsnr_value=wpsnr_value,
+                    candidates=entry["result"].recommendation.candidates,
+                    original=entry["original"],
+                    protected=entry["result"].protected,
+                    difference=heat,
+                    difference_gain=gain,
+                    attack_label=attack_label,
+                    sweep=entry.get("sweep"),
+                    found_threshold=FOUND_BER_THRESHOLD,
+                )
+            st.session_state[f"home_export_pdf_{index}"] = (entry["session_id"], pdf)
+        ready = st.session_state.get(f"home_export_pdf_{index}")
+        if ready and ready[0] == entry["session_id"]:
+            st.download_button(
+                t("Download PDF", "PDF-i endir"),
+                data=ready[1],
+                file_name=f"{entry['session_id']}.pdf",
+                mime="application/pdf",
+                type="primary",
+                use_container_width=True,
+                key=f"home_export_pdf_{index}_download",
+            )
+    if entry.get("sweep") is None:
+        st.caption(t(
+            "Run \"all attacks\" in the attack lab first to include that table in the CSV and PDF.",
+            "Həmin cədvəlin CSV və PDF-ə düşməsi üçün əvvəlcə hücum laboratoriyasında \"bütün hücumlar\"ı işə salın.",
+        ))
+
+    with st.expander(t("Repeat this result", "Bu nəticəni təkrarla")):
+        st.markdown(
+            t(
+                "Everything that decides the numbers. The same image (by SHA-256), mark, key, "
+                "seed and code/model version give the same numbers, here or from a script:",
+                "Rəqəmləri müəyyən edən hər şey. Eyni şəkil (SHA-256 ilə), nişan, açar, toxum "
+                "və kod/model versiyası eyni rəqəmləri verir, burada da, skriptlə də:",
+            )
+        )
+        st.code(fingerprint_json(fingerprint), language="json")
+        st.code(
+            f"python scripts/reproduce.py --image \"{entry['name']}\" "
+            f"--method {entry['result'].method} --alpha {entry['result'].alpha:g}",
+            language="bash",
+        )
+        if st.button(t("Re-run now and compare", "İndi yenidən işə sal və müqayisə et"), key=f"home_repeat_{index}"):
+            with st.spinner(t("Embedding and attacking again...", "Yenidən yerləşdirilir və hücum edilir...")):
+                again = measure_strategy(entry["original"], entry["mark"], entry["result"].method, entry["result"].alpha)
+            rows = [
+                ("PSNR (dB)", awsre_row.psnr, again["psnr"]),
+                ("SSIM", awsre_row.ssim, again["ssim"]),
+                (t("Mean BER, 16 attacks", "Orta BER, 16 hücum"), awsre_row.mean_attack_ber, again["mean_attack_ber"]),
+                (t("BER without attack", "Hücumsuz BER"), awsre_row.clean_ber, again["clean_ber"]),
+            ]
+            st.dataframe(
+                [
+                    {
+                        t("Metric", "Göstərici"): name,
+                        t("First run", "İlk icra"): f"{first:.6g}",
+                        t("Re-run", "Təkrar icra"): f"{second:.6g}",
+                        t("Same", "Eyni"): "✅" if first == second else "❌",
+                    }
+                    for name, first, second in rows
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )
+
+
 def show_photo_details(index: int, entry) -> None:
     result = entry["result"]
 
@@ -643,11 +1020,11 @@ def show_photo_details(index: int, entry) -> None:
         ).format(m=result.method, a=result.alpha)
     )
 
-    before, after = st.columns(2)
-    with before:
-        st.image(entry["original"], caption=t("Original", "Orijinal"), use_container_width=True)
-    with after:
-        st.image(result.protected, caption=t("Protected", "Qorunmuş"), use_container_width=True)
+    embedded = entry_embedded(entry)
+    if entry.get("wpsnr") is None:
+        update_entry(index, wpsnr=wpsnr(embedded.luma, embedded.marked_luma))
+        entry = st.session_state["home_protect_batch"]["entries"][index]
+    show_visual_check(index, entry, embedded)
 
     stem = entry["name"].rsplit(".", 1)[0]
     st.download_button(
@@ -662,19 +1039,28 @@ def show_photo_details(index: int, entry) -> None:
     st.caption(t("Keep the original: verification compares against it.", "Orijinalı saxlayın: yoxlama onunla müqayisə edir."))
     show_record_written(entry["record"])
 
-    show_metrics(awsre_row)
+    show_metrics(awsre_row, entry["wpsnr"])
 
     st.divider()
-    st.subheader(t("Why this strategy?", "Niyə bu strategiya?"))
+    st.subheader(t("2 · Recommendation: why this strategy?", "2 · Tövsiyə: niyə bu strategiya?"))
     show_strategy_grid(result)
     st.markdown(t("**Prediction vs reality**", "**Proqnoz vs reallıq**"))
     show_measurement_table(comparison)
     show_compare_controls(index, entry)
 
     st.divider()
-    st.subheader(t("Robustness to attacks", "Hücumlara davamlılıq"))
+    st.subheader(t("3 · Robustness to the 16 training attacks", "3 · 16 təlim hücumuna davamlılıq"))
     show_robustness_chart(comparison)
     show_extraction(awsre_row, entry["mark"])
+
+    st.divider()
+    st.subheader(t("4 · Attack lab", "4 · Hücum laboratoriyası"))
+    show_attack_lab(index, entry, embedded)
+    entry = st.session_state["home_protect_batch"]["entries"][index]
+
+    st.divider()
+    st.subheader(t("5 · Export and reproduce", "5 · İxrac və təkrarlama"))
+    show_export(index, entry, embedded, entry["wpsnr"])
 
 
 
@@ -713,12 +1099,46 @@ with results_tab:
 # ============================================================
 
 with protect_tab:
-    photo_files = st.file_uploader(
-        t("Photos to protect (one or more)", "Qorunacaq şəkillər (bir və ya bir neçə)"),
-        type=PHOTO_TYPES,
-        accept_multiple_files=True,
-        key="home_protect_photos",
+    st.subheader(t("1 · Photo and watermark", "1 · Şəkil və su nişanı"))
+    source = st.radio(
+        t("Photo source", "Şəklin mənbəyi"),
+        ["upload", "sample"],
+        format_func=lambda s: t("My own photos", "Öz şəkillərim") if s == "upload"
+        else t("Sample photo (demo, no upload)", "Nümunə şəkil (demo, yükləmədən)"),
+        horizontal=True,
+        key="home_protect_source",
     )
+    if source == "sample":
+        sample_name = st.selectbox(
+            t("Sample photo", "Nümunə şəkil"),
+            list(SAMPLE_PHOTOS),
+            format_func=lambda n: t(*SAMPLE_PHOTOS[n]),
+            key="home_protect_sample",
+        )
+        photo_inputs = [(f"{sample_name}.png", lambda n=sample_name: sample_photo(n))]
+        st.image(sample_photo(sample_name), width=260)
+        st.caption(t(
+            "Sample photos from scikit-image (public domain / CC0). They were not in the "
+            "training data, so the predictions are as uncertain as for your own photos.",
+            "Nümunə şəkillər scikit-image-dəndir (ictimai mülkiyyət / CC0). Onlar təlim "
+            "verilənlərində olmayıb, ona görə proqnozlar öz şəkilləriniz qədər qeyri-müəyyəndir.",
+        ))
+    else:
+        photo_files = st.file_uploader(
+            t("Photos to protect (one or more)", "Qorunacaq şəkillər (bir və ya bir neçə)"),
+            type=PHOTO_TYPES,
+            accept_multiple_files=True,
+            key="home_protect_photos",
+        )
+        photo_inputs = [(f.name, lambda f=f: read_rgb(f)) for f in photo_files or []]
+    st.caption(t(
+        "Privacy: photos are processed in this browser session's memory only. They are "
+        "not saved on the server or logged, and are gone when you close the tab. "
+        "Limit: {mp} megapixels per photo, 25 MB per file.",
+        "Məxfilik: şəkillər yalnız bu brauzer sessiyasının yaddaşında emal olunur. "
+        "Onlar serverdə saxlanmır və jurnala yazılmır, səhifəni bağlayanda silinir. "
+        "Limit: hər şəkil {mp} meqapiksel, hər fayl 25 MB.",
+    ).format(mp=MAX_PIXELS // 1_000_000))
     author_column, note_column = st.columns([1, 1.4])
     with author_column:
         protect_author = st.text_input(
@@ -748,20 +1168,29 @@ with protect_tab:
         t("Protect", "Qoru"),
         type="primary",
         use_container_width=True,
-        disabled=not photo_files,
+        disabled=not photo_inputs,
         key="home_protect_button",
     ):
-        entries, skipped = [], []
+        entries, skipped, too_large = [], [], []
         progress = st.progress(0.0, text=t("Choosing a strategy for each photo...", "Hər şəkil üçün strategiya seçilir..."))
-        for position, photo_file in enumerate(photo_files):
-            photo = read_rgb(photo_file)
+        for position, (photo_name, load_photo) in enumerate(photo_inputs):
+            photo = load_photo()
+            if photo.shape[0] * photo.shape[1] > MAX_PIXELS:
+                too_large.append(photo_name)
+                progress.progress((position + 1) / len(photo_inputs))
+                continue
             try:
                 result = protect(photo, protect_mark, clean_model, strategy_model)
             except ValueError:
-                skipped.append(photo_file.name)
+                skipped.append(photo_name)
             else:
                 entries.append({
-                    "name": photo_file.name,
+                    "name": photo_name,
+                    "session_id": new_session_id(),
+                    "created_local": now_local_text(),
+                    "fingerprint": run_fingerprint(photo, protect_mark, result.method, result.alpha),
+                    "sweep": None,
+                    "wpsnr": None,
                     "original": photo,
                     "mark": protect_mark,
                     "result": result,
@@ -772,17 +1201,25 @@ with protect_tab:
                     ),
                     "png": None,
                 })
-            progress.progress((position + 1) / len(photo_files))
+            progress.progress((position + 1) / len(photo_inputs))
         progress.empty()
         st.session_state["home_protect_batch"] = {
-            "names": tuple(f.name for f in photo_files),
+            "names": tuple(name for name, _ in photo_inputs),
             "entries": entries,
             "skipped": skipped,
+            "too_large": too_large,
         }
 
     batch = st.session_state.get("home_protect_batch")
-    current_names = tuple(f.name for f in photo_files) if photo_files else ()
+    current_names = tuple(name for name, _ in photo_inputs)
     if batch is not None and batch["names"] == current_names:
+        if batch.get("too_large"):
+            st.warning(
+                t(
+                    "Skipped (larger than {mp} megapixels; please downscale): {names}",
+                    "Ötürüldü ({mp} meqapikseldən böyük; zəhmət olmasa kiçildin): {names}",
+                ).format(mp=MAX_PIXELS // 1_000_000, names=", ".join(batch["too_large"]))
+            )
         if batch["skipped"]:
             st.warning(
                 t(
