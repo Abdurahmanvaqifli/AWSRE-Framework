@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import joblib
 import numpy as np
@@ -349,9 +349,26 @@ def estimate_correlation_from_ber(
     return float(np.clip(dot / denominator, 0.0, 1.0))
 
 
-def select_utopia_candidate(objectives: np.ndarray):
+def normalized_weights(weights: Optional[Sequence[float]], n_objectives: int) -> np.ndarray:
+    """Priority weights scaled to sum to the number of objectives, so equal
+    weights (the default) are exactly 1, 1, 1 -- the dissertation's
+    unweighted ideal-point rule."""
+    if weights is None:
+        return np.ones(n_objectives)
+    weights = np.asarray(weights, dtype=float)
+    if weights.shape != (n_objectives,) or np.any(weights < 0) or weights.sum() <= 0:
+        raise ValueError(f"Need {n_objectives} non-negative weights, not all zero.")
+    return weights * n_objectives / weights.sum()
+
+
+def select_utopia_candidate(objectives: np.ndarray, weights: Optional[Sequence[float]] = None):
     """
     objectives: (n_candidates, n_objectives), all MINIMIZED.
+    weights:    optional priority of each objective. They do not change the
+                Pareto front; they only change which Pareto-optimal
+                strategy is closest to the ideal point (weighted Euclidean
+                distance on the min-max normalized objectives). None or
+                equal weights = the dissertation's rule.
     Returns (winner row index, Pareto mask, winner's normalized distance to
     the utopia point).
     """
@@ -365,7 +382,7 @@ def select_utopia_candidate(objectives: np.ndarray):
     denominator[denominator == 0] = 1.0
 
     normalized = (candidate - minimum) / denominator
-    distance = np.linalg.norm(normalized, axis=1)
+    distance = np.sqrt(np.sum(normalized_weights(weights, objectives.shape[1]) * normalized ** 2, axis=1))
 
     best_local = int(np.argmin(distance))
     return int(pareto_indexes[best_local]), mask, float(distance[best_local])
@@ -460,10 +477,13 @@ def recommend(
     watermark_row: Dict[str, float],
     clean_model,
     strategy_model,
+    weights: Optional[Sequence[float]] = None,
 ) -> Recommendation:
-    """Predict every candidate and pick the Pareto + ideal-point winner."""
+    """Predict every candidate and pick the Pareto + ideal-point winner.
+    weights: priority of (invisibility, robustness, speed), i.e. of
+    OBJECTIVE_COLUMNS in order; None = equal."""
     candidates = predict_candidates(host_row, watermark_row, clean_model, strategy_model)
     objectives = candidates[OBJECTIVE_COLUMNS].to_numpy(dtype=float)
-    winner_index, pareto_flags, distance = select_utopia_candidate(objectives)
+    winner_index, pareto_flags, distance = select_utopia_candidate(objectives, weights)
     candidates["pareto_optimal"] = pareto_flags
     return Recommendation(candidates, winner_index, pareto_flags, distance)

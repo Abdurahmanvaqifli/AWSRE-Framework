@@ -150,10 +150,12 @@ def results_pdf(
             az,
             "AWSRE predicted {n} strategies (method × α) before embedding and chose {m}, α = {a:g}: "
             "the Pareto-optimal strategy closest to the ideal point of predicted distortion (MSE), "
-            "mean wrong bits after 16 attacks (BER) and embedding time.",
+            "mean wrong bits after 16 attacks (BER) and embedding time, with the priority weights "
+            "listed at the end (equal weights = the dissertation's rule).",
             "AWSRE yeridilmədən əvvəl {n} strategiyanı (üsul × α) proqnozlaşdırdı və {m}, α = {a:g} seçdi: "
             "proqnozlaşdırılan təhrif (MSE), 16 hücumdan sonra orta səhv bitlər (BER) və yeridilmə "
-            "vaxtı üzrə ideal nöqtəyə ən yaxın Pareto-optimal strategiya.",
+            "vaxtı üzrə, sonda göstərilən prioritet çəkiləri ilə ideal nöqtəyə ən yaxın Pareto-optimal "
+            "strategiya (bərabər çəkilər = dissertasiya qaydası).",
         ).format(n=len(candidates), m=awsre_row.method, a=awsre_row.alpha)
     )
     rows = []

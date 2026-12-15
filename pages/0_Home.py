@@ -60,6 +60,7 @@ from core.lab import (
     run_fingerprint,
     wpsnr,
 )
+from core.priorities import SCENARIOS, SCENARIOS_BY_KEY, explain_choice, scenario_picks
 from core.protect import measure_strategy
 from core.provenance import make_record, png_with_record, read_record
 from core.report import now_local_text, results_csv, results_pdf
@@ -407,11 +408,11 @@ def show_strategy_grid(result) -> None:
         t(
             "Before embedding anything, AWSRE predicted how all {n} strategies "
             "would do on this photo from its measured features, and picked the "
-            "best balance of invisibility, robustness and speed: **{m}, α = {a:g}**.",
+            "best balance of invisibility, robustness and speed for your priorities: **{m}, α = {a:g}**.",
             "AWSRE heç nə yerləşdirmədən əvvəl bu şəklin ölçülmüş "
             "xüsusiyyətlərinə görə {n} strategiyanın nəticəsini proqnozlaşdırdı "
-            "və görünməzlik, davamlılıq və sürət arasında ən balanslısını "
-            "seçdi: **{m}, α = {a:g}**.",
+            "və prioritetlərinizə görə görünməzlik, dayanıqlılıq və sürət arasında "
+            "ən balanslısını seçdi: **{m}, α = {a:g}**.",
         ).format(n=len(result.recommendation.candidates), m=result.method, a=result.alpha)
     )
 
@@ -466,15 +467,15 @@ def show_strategy_grid(result) -> None:
             "Pareto-optimal: no other strategy is "
             "predicted to be at least as good on all three objectives (distortion, "
             "wrong bits after attacks, time) and better on one. 🏆 = among the ✓, "
-            "the one closest to the ideal point: AWSRE's choice.",
+            "the one closest to the ideal point with your priority weights: AWSRE's choice.",
             "Hər hüceyrə: proqnozlaşdırılan PSNR (dB, yüksək = daha görünməz) və "
             "hücumdan sonra proqnozlaşdırılan səhv bitlər (aşağı = daha davamlı). "
             "Ən yüksək PSNR avtomatik ən yaxşı deyil: adətən daha çox səhv bitlə "
             "gəlir. ✓ = Pareto-optimal: heç bir "
             "başqa strategiyanın üç meyarın (təhrif, hücumdan sonra səhv bitlər, "
             "vaxt) hamısında ən azı onun qədər yaxşı və birində daha yaxşı olacağı "
-            "proqnozlaşdırılmır. 🏆 = ✓-lar arasında ideal nöqtəyə ən yaxın olan: "
-            "AWSRE-nin seçimi.",
+            "proqnozlaşdırılmır. 🏆 = ✓-lar arasında prioritet çəkilərinizlə ideal "
+            "nöqtəyə ən yaxın olan: AWSRE-nin seçimi.",
         )
     )
 
@@ -663,6 +664,210 @@ def update_entry(index: int, **changes) -> None:
     entries[index] = {**entries[index], **changes}
     batch["entries"] = entries
     st.session_state["home_protect_batch"] = batch
+
+
+# ============================================================
+# PRIORITIES (weights on the three predicted objectives)
+# ============================================================
+
+OBJECTIVE_LABELS = {
+    "invisibility": ("Invisibility", "Görünməzlik"),
+    "robustness": ("Robustness", "Dayanıqlılıq"),
+    "speed": ("Speed", "Sürət"),
+}
+
+
+def priority_panel():
+    """Returns the weights (invisibility, robustness, speed) to use."""
+    st.subheader(t("2 · Priorities", "2 · Prioritetlər"))
+    expert = st.toggle(
+        t("Expert mode (all parameters)", "Geniş rejim (bütün parametrlər)"),
+        key="home_expert_mode",
+        help=t(
+            "Simple mode: pick a scenario. Expert mode: also set the three weights yourself.",
+            "Sadə rejim: ssenari seçin. Geniş rejim: üç çəkini özünüz də təyin edin.",
+        ),
+    )
+    scenario_key = st.selectbox(
+        t("Application scenario", "Tətbiq ssenarisi"),
+        [s.key for s in SCENARIOS],
+        format_func=lambda k: t(SCENARIOS_BY_KEY[k].name_en, SCENARIOS_BY_KEY[k].name_az),
+        key="home_scenario",
+    )
+    scenario = SCENARIOS_BY_KEY[scenario_key]
+    if expert:
+        columns = st.columns(3)
+        helps = {
+            "invisibility": t("Weight of the predicted distortion (MSE).", "Proqnozlaşdırılan təhrifin (MSE) çəkisi."),
+            "robustness": t("Weight of the predicted wrong bits after the 16 attacks (BER).",
+                            "16 hücumdan sonra proqnozlaşdırılan səhv bitlərin (BER) çəkisi."),
+            "speed": t("Weight of the predicted embedding time.", "Proqnozlaşdırılan yeridilmə vaxtının çəkisi."),
+        }
+        # One set of sliders per scenario: picking a scenario starts its
+        # sliders at that scenario's weights.
+        values = []
+        for column, objective, preset in zip(columns, OBJECTIVE_LABELS, scenario.weights):
+            with column:
+                values.append(st.slider(
+                    t(*OBJECTIVE_LABELS[objective]), 0.0, 5.0, float(preset), step=0.5,
+                    key=f"home_weight_{objective}_{scenario_key}", help=helps[objective],
+                ))
+        weights = tuple(float(v) for v in values)
+        if sum(weights) == 0:
+            st.warning(t("All weights are 0; using equal weights.", "Bütün çəkilər 0-dır; bərabər çəkilər istifadə olunur."))
+            weights = (1.0, 1.0, 1.0)
+    else:
+        weights = scenario.weights
+    st.caption(
+        t(
+            "{why} Weights (invisibility : robustness : speed) = {w}. Scenario weights are this "
+            "site's assumptions, not learned from data. They do not change which strategies are "
+            "Pareto-optimal; they only choose among them.",
+            "{why} Çəkilər (görünməzlik : dayanıqlılıq : sürət) = {w}. Ssenari çəkiləri bu saytın "
+            "fərziyyəsidir, verilənlərdən öyrənilməyib. Onlar hansı strategiyaların Pareto-optimal "
+            "olduğunu dəyişmir; yalnız onların arasından seçir.",
+        ).format(
+            why=t(scenario.reason_en, scenario.reason_az) if not expert or weights == scenario.weights
+            else t("Custom weights.", "Fərdi çəkilər."),
+            w=" : ".join(f"{w:g}" for w in weights),
+        )
+    )
+    return weights
+
+
+def show_pareto_chart(result) -> None:
+    candidates = result.recommendation.candidates.copy()
+    candidates["strategy"] = [f"{m}, α = {a:g}" for m, a in zip(candidates["method"], candidates["alpha"])]
+    candidates["alpha_text"] = [f"{a:g}" for a in candidates["alpha"]]
+    candidates["chosen"] = (candidates["method"] == result.method) & (candidates["alpha"] == result.alpha)
+    candidates["front"] = np.where(candidates["pareto_optimal"], t("Pareto-optimal", "Pareto-optimal"), t("dominated", "üstələnmiş"))
+    base = alt.Chart(candidates).encode(
+        x=alt.X("pred_clean_psnr:Q", title=t("Predicted PSNR, dB (→ more invisible)", "Proqnoz PSNR, dB (→ daha görünməz)"),
+                scale=alt.Scale(zero=False)),
+        y=alt.Y("pred_mean_attack_ber:Q", title=t("Predicted BER after attacks (↑ more robust)",
+                                                  "Hücumdan sonra proqnoz BER (↑ daha dayanıqlı)"),
+                axis=alt.Axis(format="%"), scale=alt.Scale(zero=False, reverse=True)),
+        tooltip=[
+            alt.Tooltip("strategy:N", title=t("Strategy", "Strategiya")),
+            alt.Tooltip("pred_clean_psnr:Q", title="PSNR (dB)", format=".2f"),
+            alt.Tooltip("pred_mean_attack_ber:Q", title="BER", format=".1%"),
+            alt.Tooltip("pred_embedding_time_seconds:Q", title=t("Time (s)", "Vaxt (s)"), format=".3f"),
+            alt.Tooltip("front:N", title="Pareto"),
+        ],
+    )
+    points = base.mark_point(size=110, filled=True).encode(
+        color=alt.Color("method:N", title=t("Method", "Üsul"), sort=TRAINED_METHODS,
+                        scale=alt.Scale(range=[TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72"])),
+        shape=alt.Shape("front:N", title=None,
+                        scale=alt.Scale(domain=[t("Pareto-optimal", "Pareto-optimal"), t("dominated", "üstələnmiş")],
+                                        range=["circle", "cross"])),
+    )
+    labels = base.mark_text(dy=-11, fontSize=10, color="#13201F").encode(text="alpha_text:N")
+    chosen = alt.Chart(candidates[candidates["chosen"]]).mark_point(size=520, stroke="#13201F", strokeWidth=2.5).encode(
+        x="pred_clean_psnr:Q", y="pred_mean_attack_ber:Q"
+    )
+    st.altair_chart((points + labels + chosen).properties(height=340), use_container_width=True)
+    st.caption(
+        t(
+            "Each point is one strategy (method, number = α), as predicted for this photo before "
+            "embedding. Right and up is better on both axes. The ring marks AWSRE's choice. The "
+            "front is computed on three objectives (also time), so a point can be Pareto-optimal "
+            "here while looking beaten on these two axes.",
+            "Hər nöqtə bir strategiyadır (üsul, rəqəm = α), yeridilmədən əvvəl bu şəkil üçün "
+            "proqnozlaşdırılıb. Sağa və yuxarı hər iki oxda daha yaxşıdır. Halqa AWSRE-nin seçimidir. "
+            "Cəbhə üç meyar (vaxt da daxil) üzrə hesablanır, ona görə nöqtə bu iki oxda üstələnmiş "
+            "görünsə də Pareto-optimal ola bilər.",
+        )
+    )
+
+
+def show_choice_explanation(result, weights) -> None:
+    candidates = result.recommendation.candidates
+    position = int(np.flatnonzero((candidates["method"] == result.method) & (candidates["alpha"] == result.alpha))[0])
+    facts = explain_choice(candidates, position)
+    rank_text = ", ".join(
+        t("{o} {r}/{n}", "{o} {r}/{n}").format(o=t(*OBJECTIVE_LABELS[k]).lower(), r=r, n=facts.n_pareto)
+        for k, r in facts.ranks.items()
+    )
+    st.markdown(
+        t(
+            "**What the models computed.** Of {n} strategies, {p} are Pareto-optimal. With weights "
+            "{w}, the closest to the ideal point is **{m}, α = {a:g}**. Its place among the Pareto-optimal "
+            "ones (1 = best): {ranks}.",
+            "**Modellərin hesabladığı.** {n} strategiyadan {p}-i Pareto-optimaldır. {w} çəkiləri ilə ideal "
+            "nöqtəyə ən yaxın olan **{m}, α = {a:g}**-dir. Pareto-optimallar arasında yeri (1 = ən yaxşı): {ranks}.",
+        ).format(n=facts.n_candidates, p=facts.n_pareto, w=" : ".join(f"{w:g}" for w in weights),
+                 m=result.method, a=result.alpha, ranks=rank_text)
+    )
+    lines = []
+    for alt_row in facts.alternatives:
+        lines.append(
+            t(
+                "- {m}, α = {a:g} would be {psnr:+.2f} dB in PSNR, {ber:+.1f} pp in wrong bits and {time:+.3f} s in time.",
+                "- {m}, α = {a:g}: PSNR-də {psnr:+.2f} dB, səhv bitlərdə {ber:+.1f} faiz bəndi, vaxtda {time:+.3f} s fərq olardı.",
+            ).format(m=alt_row.method, a=alt_row.alpha, psnr=alt_row.psnr_gain_db,
+                     ber=-100 * alt_row.ber_gain, time=-alt_row.time_gain_s)
+        )
+    if lines:
+        st.markdown(t("Nearest alternatives on the front (predicted, compared with the choice):",
+                      "Cəbhədəki ən yaxın alternativlər (proqnoz, seçimlə müqayisədə):") + "\n" + "\n".join(lines))
+
+    picks = scenario_picks(candidates)
+    st.markdown(t("**The same photo under each scenario** (from the same predictions):",
+                  "**Eyni şəkil hər ssenaridə** (eyni proqnozlardan):"))
+    st.dataframe(
+        [
+            {
+                t("Scenario", "Ssenari"): t(SCENARIOS_BY_KEY[row.scenario].name_en, SCENARIOS_BY_KEY[row.scenario].name_az),
+                t("Weights", "Çəkilər"): " : ".join(f"{w:g}" for w in row.weights),
+                t("Choice", "Seçim"): f"{row.method}, α = {row.alpha:g}",
+                t("PSNR pred. (dB)", "PSNR proqnoz (dB)"): f"{row.pred_clean_psnr:.2f}",
+                t("BER pred.", "BER proqnoz"): f"{row.pred_mean_attack_ber:.1%}",
+                t("Time pred. (s)", "Vaxt proqnoz (s)"): f"{row.pred_embedding_time_seconds:.3f}",
+            }
+            for row in picks.itertuples()
+        ],
+        hide_index=True,
+        use_container_width=True,
+    )
+    distinct = picks[["method", "alpha"]].drop_duplicates().shape[0]
+    st.caption(
+        t(
+            "{k} different strategies across {n} scenarios for this photo. In the dissertation's test set the "
+            "equal-weight rule chose DCT α = 15 in most cases, and so did the real measurements (84%); "
+            "priorities are where the choice really changes.",
+            "Bu şəkil üçün {n} ssenaridə {k} fərqli strategiya. Dissertasiyanın test dəstində bərabər çəkili "
+            "qayda əksər hallarda DCT α = 15 seçib, real ölçmələr də (84%); seçimin həqiqətən dəyişdiyi yer "
+            "prioritetlərdir.",
+        ).format(k=distinct, n=len(picks))
+    )
+
+    with st.expander(t("Photo descriptors the models used", "Modellərin istifadə etdiyi təsvir deskriptorları")):
+        first = candidates.iloc[0]
+        descriptors = [
+            ("host_edge_density", t("Edge density", "Kənar sıxlığı")),
+            ("host_texture_variance", t("Texture variance", "Tekstura dispersiyası")),
+            ("host_brightness", t("Brightness", "Parlaqlıq")),
+            ("host_entropy", t("Entropy (bits)", "Entropiya (bit)")),
+            ("host_contrast", t("Contrast", "Kontrast")),
+            ("host_image_complexity_score", t("Complexity score", "Mürəkkəblik göstəricisi")),
+        ]
+        st.dataframe(
+            [{t("Descriptor", "Deskriptor"): label, t("Value", "Dəyər"): f"{float(first[column]):.4g}"}
+             for column, label in descriptors],
+            hide_index=True,
+            use_container_width=True,
+        )
+        st.caption(
+            t(
+                "Measured on this photo and fed to the models with the mark's features. The dissertation's "
+                "SHAP analysis found that method, α and image size explain ~98% of the predictions and "
+                "image content under 2%, so these values rarely change the choice by themselves.",
+                "Bu şəkil üzərində ölçülüb və nişanın xüsusiyyətləri ilə birlikdə modellərə verilib. "
+                "Dissertasiyadakı SHAP təhlili göstərib ki, proqnozların ~98%-ni üsul, α və təsvir ölçüsü, "
+                "2%-dən azını isə təsvirin məzmunu izah edir, ona görə bu dəyərlər seçimi tək başına nadir hallarda dəyişir.",
+            )
+        )
 
 
 # ============================================================
@@ -995,7 +1200,7 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
             )
 
 
-def show_photo_details(index: int, entry) -> None:
+def show_photo_details(index: int, entry, weights) -> None:
     result = entry["result"]
 
     if entry["comparison"] is None:
@@ -1019,13 +1224,6 @@ def show_photo_details(index: int, entry) -> None:
             "{m}, α = {a:g} ilə qorundu. Fərq gözlə görünmür.",
         ).format(m=result.method, a=result.alpha)
     )
-
-    embedded = entry_embedded(entry)
-    if entry.get("wpsnr") is None:
-        update_entry(index, wpsnr=wpsnr(embedded.luma, embedded.marked_luma))
-        entry = st.session_state["home_protect_batch"]["entries"][index]
-    show_visual_check(index, entry, embedded)
-
     stem = entry["name"].rsplit(".", 1)[0]
     st.download_button(
         t("Download protected photo (PNG)", "Qorunmuş şəkli endir (PNG)"),
@@ -1037,29 +1235,38 @@ def show_photo_details(index: int, entry) -> None:
         key=f"home_protect_download_{index}",
     )
     st.caption(t("Keep the original: verification compares against it.", "Orijinalı saxlayın: yoxlama onunla müqayisə edir."))
-    show_record_written(entry["record"])
 
-    show_metrics(awsre_row, entry["wpsnr"])
+    embedded = entry_embedded(entry)
+    if entry.get("wpsnr") is None:
+        update_entry(index, wpsnr=wpsnr(embedded.luma, embedded.marked_luma))
+        entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("2 · Recommendation: why this strategy?", "2 · Tövsiyə: niyə bu strategiya?"))
+    st.subheader(t("3 · Recommendation: why this strategy?", "3 · Tövsiyə: niyə bu strategiya?"))
     show_strategy_grid(result)
+    show_pareto_chart(result)
+    show_choice_explanation(result, weights)
     st.markdown(t("**Prediction vs reality**", "**Proqnoz vs reallıq**"))
     show_measurement_table(comparison)
     show_compare_controls(index, entry)
 
     st.divider()
-    st.subheader(t("3 · Robustness to the 16 training attacks", "3 · 16 təlim hücumuna davamlılıq"))
-    show_robustness_chart(comparison)
+    st.subheader(t("4 · Embedding and check", "4 · Yeridilmə və yoxlama"))
+    show_visual_check(index, entry, embedded)
+    show_record_written(entry["record"])
+    show_metrics(awsre_row, entry["wpsnr"])
     show_extraction(awsre_row, entry["mark"])
 
     st.divider()
-    st.subheader(t("4 · Attack lab", "4 · Hücum laboratoriyası"))
+    st.subheader(t("5 · Attacks", "5 · Hücumlar"))
+    st.markdown(t("**The 16 training attacks: predicted vs measured**", "**16 təlim hücumu: proqnoz və ölçmə**"))
+    show_robustness_chart(comparison)
+    st.markdown(t("**Attack lab**", "**Hücum laboratoriyası**"))
     show_attack_lab(index, entry, embedded)
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("5 · Export and reproduce", "5 · İxrac və təkrarlama"))
+    st.subheader(t("6 · Export and reproduce", "6 · İxrac və təkrarlama"))
     show_export(index, entry, embedded, entry["wpsnr"])
 
 
@@ -1164,13 +1371,23 @@ with protect_tab:
     )
     protect_mark, _ = custom_mark_input("home_protect_logo")
 
+    weights = priority_panel()
+    previous = st.session_state.get("home_protect_batch")
+    # Live update: once photos are protected, moving a priority re-runs the
+    # choice (and the embedding) for the same photos straight away.
+    weights_changed = (
+        previous is not None
+        and previous["names"] == tuple(name for name, _ in photo_inputs)
+        and previous.get("weights") != weights
+    )
+
     if st.button(
         t("Protect", "Qoru"),
         type="primary",
         use_container_width=True,
         disabled=not photo_inputs,
         key="home_protect_button",
-    ):
+    ) or (weights_changed and photo_inputs):
         entries, skipped, too_large = [], [], []
         progress = st.progress(0.0, text=t("Choosing a strategy for each photo...", "Hər şəkil üçün strategiya seçilir..."))
         for position, (photo_name, load_photo) in enumerate(photo_inputs):
@@ -1180,15 +1397,17 @@ with protect_tab:
                 progress.progress((position + 1) / len(photo_inputs))
                 continue
             try:
-                result = protect(photo, protect_mark, clean_model, strategy_model)
+                result = protect(photo, protect_mark, clean_model, strategy_model, weights=weights)
             except ValueError:
                 skipped.append(photo_name)
             else:
+                fingerprint = run_fingerprint(photo, protect_mark, result.method, result.alpha)
+                fingerprint["weights_invisibility_robustness_speed"] = list(weights)
                 entries.append({
                     "name": photo_name,
                     "session_id": new_session_id(),
                     "created_local": now_local_text(),
-                    "fingerprint": run_fingerprint(photo, protect_mark, result.method, result.alpha),
+                    "fingerprint": fingerprint,
                     "sweep": None,
                     "wpsnr": None,
                     "original": photo,
@@ -1208,6 +1427,7 @@ with protect_tab:
             "entries": entries,
             "skipped": skipped,
             "too_large": too_large,
+            "weights": weights,
         }
 
     batch = st.session_state.get("home_protect_batch")
@@ -1273,7 +1493,7 @@ with protect_tab:
             selected = 0
 
         if entries:
-            show_photo_details(selected, entries[selected])
+            show_photo_details(selected, entries[selected], batch.get("weights", (1.0, 1.0, 1.0)))
 
 
 # ============================================================

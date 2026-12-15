@@ -135,3 +135,51 @@ def test_csv_and_pdf_export(photo, embedded):
             attack_label=lambda a, p: f"{a} {p:g}", sweep=sweep,
         )
         assert pdf.startswith(b"%PDF")
+
+
+def test_equal_weights_match_unweighted_rule():
+    from core.recommender import select_utopia_candidate
+
+    rng = np.random.default_rng(3)
+    objectives = rng.random((15, 3))
+    assert select_utopia_candidate(objectives)[0] == select_utopia_candidate(objectives, (2, 2, 2))[0]
+
+
+def test_weights_only_choose_among_pareto_points():
+    from core.recommender import select_utopia_candidate
+
+    # three Pareto points, each best on one objective, plus one dominated point
+    objectives = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0], [2.0, 2.0, 2.0]])
+    assert select_utopia_candidate(objectives, (10, 1, 1))[0] == 0
+    assert select_utopia_candidate(objectives, (1, 10, 1))[0] == 1
+    assert select_utopia_candidate(objectives, (1, 1, 10))[0] == 2
+    mask = select_utopia_candidate(objectives, (1, 1, 10))[1]
+    assert mask.tolist() == [True, True, True, False]
+    with pytest.raises(ValueError):
+        select_utopia_candidate(objectives, (0, 0, 0))
+
+
+def test_scenarios_and_explanation():
+    import pandas as pd
+
+    from core.priorities import SCENARIOS, explain_choice, scenario_picks
+    from core.recommender import pareto_mask
+
+    candidates = pd.DataFrame({
+        "method": ["DCT", "DCT", "DWT", "DWT"],
+        "alpha": [10.0, 30.0, 10.0, 30.0],
+        "pred_clean_mse": [1.0, 5.0, 0.5, 4.0],
+        "pred_mean_attack_ber": [0.30, 0.05, 0.40, 0.10],
+        "pred_embedding_time_seconds": [0.05, 0.05, 0.09, 0.09],
+        "pred_clean_psnr": [48.0, 41.0, 51.0, 42.0],
+    })
+    candidates["pareto_optimal"] = pareto_mask(candidates[["pred_clean_mse", "pred_mean_attack_ber",
+                                                          "pred_embedding_time_seconds"]].to_numpy())
+    picks = scenario_picks(candidates)
+    assert len(picks) == len(SCENARIOS)
+    chosen = dict(zip(picks["scenario"], zip(picks["method"], picks["alpha"])))
+    assert chosen["medical"][1] == 10.0      # invisibility first -> weak alpha
+    assert chosen["copyright"][1] == 30.0    # robustness first -> strong alpha
+    facts = explain_choice(candidates, 1)
+    assert facts.n_candidates == 4 and facts.ranks["robustness"] == 1
+    assert all(a.method in ("DCT", "DWT") for a in facts.alternatives)

@@ -149,8 +149,10 @@ def protect(
     clean_model,
     strategy_model,
     key: int = DEFAULT_KEY,
+    weights=None,
 ) -> ProtectResult:
-    """Let AWSRE choose the strategy, embed, and return the colour photo."""
+    """Let AWSRE choose the strategy, embed, and return the colour photo.
+    weights: priority of (invisibility, robustness, speed); None = equal."""
     rgb = _as_rgb(photo)
     if min(rgb.shape[:2]) < MIN_SIDE:
         raise ValueError(
@@ -162,7 +164,7 @@ def protect(
 
     host_row = extract_host_features(rgb).to_dict()
     watermark_row = extract_watermark_features(embedded_bits).to_dict()
-    recommendation = recommend(host_row, watermark_row, clean_model, strategy_model)
+    recommendation = recommend(host_row, watermark_row, clean_model, strategy_model, weights)
     method = str(recommendation.winner["method"])
     alpha = float(recommendation.winner["alpha"])
 
