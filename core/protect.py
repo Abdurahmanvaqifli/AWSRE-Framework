@@ -38,6 +38,7 @@ from typing import List, Optional
 
 import cv2
 import numpy as np
+import pandas as pd
 
 from core.feature_extraction import extract_host_features, extract_watermark_features
 from core.recommender import (
@@ -150,9 +151,15 @@ def protect(
     strategy_model,
     key: int = DEFAULT_KEY,
     weights=None,
+    fixed_strategy=None,
 ) -> ProtectResult:
     """Let AWSRE choose the strategy, embed, and return the colour photo.
-    weights: priority of (invisibility, robustness, speed); None = equal."""
+
+    weights: AWSRE priority of (MSE, BER, time); None = no priority
+             (Pareto + utopia point, eq. 3.3.3).
+    fixed_strategy: (method, alpha) decided elsewhere -- the domain-priority
+             mode (core/domain_priority.py). AWSRE still predicts every
+             candidate, so its own choice can be shown next to it."""
     rgb = _as_rgb(photo)
     if min(rgb.shape[:2]) < MIN_SIDE:
         raise ValueError(
@@ -165,8 +172,11 @@ def protect(
     host_row = extract_host_features(rgb).to_dict()
     watermark_row = extract_watermark_features(embedded_bits).to_dict()
     recommendation = recommend(host_row, watermark_row, clean_model, strategy_model, weights)
-    method = str(recommendation.winner["method"])
-    alpha = float(recommendation.winner["alpha"])
+    if fixed_strategy is None:
+        method = str(recommendation.winner["method"])
+        alpha = float(recommendation.winner["alpha"])
+    else:
+        method, alpha = str(fixed_strategy[0]), float(fixed_strategy[1])
 
     luma, ycrcb = _split_luma(rgb)
     algorithm = create_watermarker(method, alpha=alpha)
@@ -329,6 +339,7 @@ def measure_candidate(
     alpha: float,
     attack_model=None,
     key: int = DEFAULT_KEY,
+    chosen=None,
 ) -> StrategyMeasurement:
     """One strategy's predictions (from the models, no embedding needed)
     next to its real measurement on this photo.
@@ -338,12 +349,17 @@ def measure_candidate(
     alternative up front would defeat the point of predicting them.
     """
     candidates = recommendation.candidates
-    predicted = candidates[(candidates["method"] == method) & (candidates["alpha"] == float(alpha))].iloc[0]
+    matches = candidates[(candidates["method"] == method) & (candidates["alpha"] == float(alpha))]
+    # A strategy outside the trained (method, alpha) domain -- e.g. the
+    # domain-priority mode's Block-SVD -- has no prediction.
+    predicted = matches.iloc[0] if len(matches) else pd.Series(dtype=float)
     winner = recommendation.winner
     measured = measure_strategy(photo, mark, method, float(alpha), key)
+    if chosen is None:
+        chosen = (str(winner["method"]), float(winner["alpha"]))
 
     predicted_correlation = float("nan")
-    if attack_model is not None:
+    if attack_model is not None and len(matches):
         per_attack = predict_attack_outcomes(predicted, attack_model, TRAINING_ATTACKS)
         for outcome, (_, prediction) in zip(measured["attacks"], per_attack.iterrows()):
             outcome.predicted_ber = float(prediction["pred_ber"])
@@ -353,11 +369,13 @@ def measure_candidate(
     return StrategyMeasurement(
         method=method,
         alpha=float(alpha),
-        is_awsre=(method, float(alpha)) == (str(winner["method"]), float(winner["alpha"])),
-        predicted_psnr=float(predicted["pred_clean_psnr"]),
-        predicted_ssim=float(predicted["pred_clean_ssim"]),
-        predicted_mse=float(predicted["pred_clean_mse"]),
-        predicted_ber=float(predicted["pred_mean_attack_ber"]),
+        # "is_awsre" = the strategy the site decided on (AWSRE's pick, or the
+        # domain-priority pick when a context was chosen).
+        is_awsre=(method, float(alpha)) == (str(chosen[0]), float(chosen[1])),
+        predicted_psnr=float(predicted.get("pred_clean_psnr", float("nan"))),
+        predicted_ssim=float(predicted.get("pred_clean_ssim", float("nan"))),
+        predicted_mse=float(predicted.get("pred_clean_mse", float("nan"))),
+        predicted_ber=float(predicted.get("pred_mean_attack_ber", float("nan"))),
         predicted_correlation=predicted_correlation,
         **measured,
     )

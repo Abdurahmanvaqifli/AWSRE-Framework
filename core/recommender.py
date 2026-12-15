@@ -349,29 +349,43 @@ def estimate_correlation_from_ber(
     return float(np.clip(dot / denominator, 0.0, 1.0))
 
 
-def normalized_weights(weights: Optional[Sequence[float]], n_objectives: int) -> np.ndarray:
-    """Priority weights scaled to sum to the number of objectives, so equal
-    weights (the default) are exactly 1, 1, 1 -- the dissertation's
-    unweighted ideal-point rule."""
-    if weights is None:
-        return np.ones(n_objectives)
+def normalized_weights(weights: Sequence[float], n_objectives: int) -> np.ndarray:
+    """Priority vector w with w_k >= 0 and sum w_k = 1 (dissertation 3.3)."""
     weights = np.asarray(weights, dtype=float)
     if weights.shape != (n_objectives,) or np.any(weights < 0) or weights.sum() <= 0:
         raise ValueError(f"Need {n_objectives} non-negative weights, not all zero.")
-    return weights * n_objectives / weights.sum()
+    return weights / weights.sum()
+
+
+def select_by_priority(objectives: np.ndarray, weights: Sequence[float]):
+    """Dissertation eq. (3.3.4), user-priority mode:
+        s_rec(w) = argmin_s  sum_k w_k * v~_k(s)
+    with the predicted objectives min-max normalized over ALL candidate
+    strategies. With every w_k > 0 the winner is always Pareto-optimal.
+    Returns (winner row index, Pareto mask, winner's weighted sum)."""
+    mask = pareto_mask(objectives)
+    minimum = np.min(objectives, axis=0)
+    span = np.max(objectives, axis=0) - minimum
+    span[span == 0] = 1.0
+    normalized = (objectives - minimum) / span
+    scores = normalized @ normalized_weights(weights, objectives.shape[1])
+    # Ties (possible when a weight is 0) go to a Pareto-optimal strategy.
+    order = np.lexsort((~mask, scores))
+    winner = int(order[0])
+    return winner, mask, float(scores[winner])
 
 
 def select_utopia_candidate(objectives: np.ndarray, weights: Optional[Sequence[float]] = None):
     """
     objectives: (n_candidates, n_objectives), all MINIMIZED.
-    weights:    optional priority of each objective. They do not change the
-                Pareto front; they only change which Pareto-optimal
-                strategy is closest to the ideal point (weighted Euclidean
-                distance on the min-max normalized objectives). None or
-                equal weights = the dissertation's rule.
-    Returns (winner row index, Pareto mask, winner's normalized distance to
-    the utopia point).
+    weights:    None -> dissertation eq. (3.3.3): the Pareto-optimal
+                strategy closest to the utopia point (min-max normalized
+                over the Pareto set, Euclidean). Given -> eq. (3.3.4), see
+                select_by_priority().
+    Returns (winner row index, Pareto mask, winner's distance / score).
     """
+    if weights is not None:
+        return select_by_priority(objectives, weights)
     mask = pareto_mask(objectives)
     pareto_indexes = np.where(mask)[0]
 
@@ -382,7 +396,7 @@ def select_utopia_candidate(objectives: np.ndarray, weights: Optional[Sequence[f
     denominator[denominator == 0] = 1.0
 
     normalized = (candidate - minimum) / denominator
-    distance = np.sqrt(np.sum(normalized_weights(weights, objectives.shape[1]) * normalized ** 2, axis=1))
+    distance = np.linalg.norm(normalized, axis=1)
 
     best_local = int(np.argmin(distance))
     return int(pareto_indexes[best_local]), mask, float(distance[best_local])
@@ -479,9 +493,9 @@ def recommend(
     strategy_model,
     weights: Optional[Sequence[float]] = None,
 ) -> Recommendation:
-    """Predict every candidate and pick the Pareto + ideal-point winner.
-    weights: priority of (invisibility, robustness, speed), i.e. of
-    OBJECTIVE_COLUMNS in order; None = equal."""
+    """Predict every candidate and pick the winner: Pareto + ideal point
+    (eq. 3.3.3) without a priority, weighted sum (eq. 3.3.4) with one.
+    weights: priority of (MSE, BER, time), i.e. of OBJECTIVE_COLUMNS."""
     candidates = predict_candidates(host_row, watermark_row, clean_model, strategy_model)
     objectives = candidates[OBJECTIVE_COLUMNS].to_numpy(dtype=float)
     winner_index, pareto_flags, distance = select_utopia_candidate(objectives, weights)
