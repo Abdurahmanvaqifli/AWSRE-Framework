@@ -6,3 +6,7 @@ backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F1F5F4"
 textColor = "#13201F"
 font = "sans serif"
+
+[server]
+# Upload limit per file (MB); the page also refuses photos over 24 megapixels.
+maxUploadSize = 25
