@@ -2,10 +2,11 @@
 AWSRE Framework
 "Research results" tab of the Home page.
 
-Summarises the final frozen experiment run in Colab (results in the
-experiments/ folder on Drive, FINAL_FROZEN_UNSEEN_TEST). The numbers are
-copied here as constants so the public site does not need the large
-result files. Reported honestly: what is significant and what is not.
+Leads with the dissertation's (v36) key numbers, each with the table it
+comes from. Below that, in expanders, the extra Colab analyses that are not
+in the dissertation (paired test against fixed DCT a=15 on the frozen split,
+single-host literature comparison). The numbers are copied here as
+constants so the public site does not need the large result files.
 """
 from __future__ import annotations
 
@@ -145,20 +146,118 @@ def show_current_model_results() -> None:
     st.divider()
 
 
+NBSP = "\u00a0"  # keeps "Cədvəl 4.6.2" on one line
+
+# (claim, value, source) from the dissertation v36.
+KEY_RESULTS = (
+    ("Domain-priority α vs universal fixed α = 15 (protocol 1 / protocol 2, 2000 splits each)",
+     "Domen-prioritetli α universal sabit α = 15-ə qarşı (1-ci / 2-ci protokol, hər biri 2000 bölgü)",
+     "+3.39% / +2.23% (100% of splits positive)", "+3,39% / +2,23% (bölgülərin 100%-i müsbət)",
+     "Cədvəl 4.5.6"),
+    ("AWSRE data", "AWSRE verilənləri",
+     "800 host images (400 MS-COCO + 400 Oxford-IIIT Pet), 3 methods × 5 α, 17 conditions: 408,000 observations",
+     "800 daşıyıcı (400 MS-COCO + 400 Oxford-IIIT Pet), 3 metod × 5 α, 17 şərait: 408 000 müşahidə",
+     "4.6, Cədvəl 4.6.1"),
+    ("Prediction quality (R², strategy level)", "Proqnoz keyfiyyəti (R², strategiya səviyyəsi)",
+     "clean MSE 0.9963 · mean attack BER 0.9080 · embedding time 0.4152",
+     "təmiz MSE 0,9963 · orta hücum BER 0,9080 · yeridilmə vaxtı 0,4152", "Cədvəl 4.6.2"),
+    ("Pareto hit, frozen test split (320 unseen contexts)", "Pareto uyğunluğu, dondurulmuş sınaq (320 görünməmiş kontekst)",
+     "94.69% (303 / 320)", "94,69% (303 / 320)", "Cədvəl 4.6.6"),
+    ("Pareto hit, 30 repeated splits", "Pareto uyğunluğu, 30 təkrarlanan bölgü",
+     "96.52 ± 0.91% (strategy-only model 96.74 ± 2.23%, p = 0.33: no difference)",
+     "96,52 ± 0,91% (yalnız strategiya modeli 96,74 ± 2,23%, p = 0,33: fərq yoxdur)", "Cədvəl 4.6.12"),
+    ("Deviation from the ideal choice, random priorities", "İdeal seçimdən sapma, təsadüfi prioritetlər",
+     "19.1% less than the best fixed strategy (30 / 30 splits); 4.6× less than fixed DCT α = 15",
+     "ən yaxşı sabit strategiyadan 19,1% az (30 / 30 bölgü); sabit DCT α = 15-dən 4,6 dəfə az",
+     "Cədvəl 4.6.13"),
+    ("Other image types (medical, heritage, natural, satellite)", "Başqa şəkil növləri (tibbi, mədəni irs, təbii, peyk)",
+     "advantage over the best fixed strategy is not kept", "ən yaxşı sabit strategiyaya qarşı üstünlük saxlanmır",
+     "Cədvəl 4.6.14"),
+    ("Statistical undetectability (SPAM steganalysis)", "Statistik aşkarlanmazlıq (SPAM steqanalizi)",
+     "no method is fully hidden: detection error 4.3–36.1%", "heç bir üsul tam gizli deyil: aşkarlanma xətası 4,3–36,1%",
+     "Cədvəl 4.7.1"),
+    ("Watermark presence detection (accuracy)", "Su nişanının mövcudluğunun aşkarlanması (dəqiqlik)",
+     "CNN 97.50% · ResNet-50 99.75% · EfficientNet-B0 99.50%", "CNN 97,50% · ResNet-50 99,75% · EfficientNet-B0 99,50%",
+     "Cədvəl 4.4.2"),
+)
+
+# Table 4.6.13: mean deviation from the ideal choice (30 splits, lower is better).
+PRIORITY_DEVIATION = (
+    ("Random (200)", "Təsadüfi (200)", "0.0116", "0.0143", "19.1", "30 / 30", "1.9e-9"),
+    ("Invisibility (MSE)", "Görünməzlik (MSE)", "0.0078", "0.0107", "27.7", "30 / 30", "1.9e-9"),
+    ("Speed (time)", "Sürət (vaxt)", "0.0198", "0.0246", "19.8", "29 / 30", "1.3e-8"),
+    ("Robustness (BER)", "Dayanıqlılıq (BER)", "0.0104", "0.0107", "2.8", "20 / 30", "0.047"),
+    ("Equal weights", "Bərabər çəkilər", "0.0130", "0.0128", "−1.3", "12 / 30", "0.48"),
+)
+
+
+def show_dissertation_results() -> None:
+    st.subheader(t("Key results of the dissertation", "Dissertasiyanın əsas nəticələri"))
+    # A Markdown table so that long values wrap instead of being cut off.
+    lines = [
+        "| {r} | {v} | {s} |".format(r=t("Result", "Nəticə"), v=t("Value", "Qiymət"), s=t("Source", "Mənbə")),
+        "|---|---|---|",
+    ]
+    lines += [f"| {t(c_en, c_az)} | {t(v_en, v_az)} | {source.replace(' ', NBSP)} |" for c_en, c_az, v_en, v_az, source in KEY_RESULTS]
+    st.markdown("\n".join(lines))
+    st.markdown(t("#### Deviation by priority profile (Table 4.6.13)",
+                  "#### Prioritet profillərinə görə sapma (Cədvəl 4.6.13)"))
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    t("Priority profile", "Prioritet profili"): t(en, az),
+                    "AWSRE": awsre,
+                    t("Best fixed", "Ən yaxşı sabit"): fixed,
+                    t("Reduction, %", "Azalma, %"): cut,
+                    t("Splits where AWSRE is better", "AWSRE yaxşı olan bölgü"): wins,
+                    "Wilcoxon p": p,
+                }
+                for en, az, awsre, fixed, cut, wins, p in PRIORITY_DEVIATION
+            ]
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )
+    st.caption(t(
+        "Mean deviation from the ideal (measured) choice over 30 splits; lower is better. AWSRE's "
+        "value is in choosing by the user's priority: with equal weights it has no advantage, "
+        "and with the robustness priority the gain is small. This is why the site's priority "
+        "sliders use eq. 3.3.4.",
+        "30 bölgü üzrə ideal (ölçülmüş) seçimdən orta sapma; kiçik yaxşıdır. AWSRE-nin dəyəri "
+        "istifadəçinin prioritetinə görə seçimdədir: bərabər çəkilərdə üstünlük yoxdur, "
+        "dayanıqlılıq prioritetində isə qazanc kiçikdir. Saytdakı prioritet sürgüləri buna görə "
+        "3.3.4 düsturu ilə işləyir.",
+    ))
+
+
 def show_research_results() -> None:
     show_current_model_results()
-    if MODEL_SUMMARY:
-        st.markdown(t("### Dissertation run (3 methods, 15 strategies)",
-                      "### Dissertasiya təcrübəsi (3 metod, 15 strategiya)"))
-    st.subheader(t("Test on unseen data", "Görülməmiş verilənlər üzərində test"))
+    show_dissertation_results()
+
+    st.divider()
+    with st.expander(t(
+        "Extra (not in the dissertation): paired test against fixed DCT α = 15 on the frozen split",
+        "Əlavə (dissertasiyada yoxdur): dondurulmuş bölgüdə sabit DCT α = 15 ilə cütləşdirilmiş test",
+    )):
+        show_frozen_split_tests()
+    with st.expander(t(
+        "Extra (not in the dissertation): comparison with published methods on one image",
+        "Əlavə (dissertasiyada yoxdur): bir şəkil üzərində ədəbiyyatdakı metodlarla müqayisə",
+    )):
+        show_literature_comparison()
+
+    st.divider()
+    show_limitations_and_future_work()
+
+
+def show_frozen_split_tests() -> None:
     st.markdown(
         t(
-            "Final frozen test: **320 contexts** (160 host images) that the models never saw during "
-            "training. AWSRE's per-image choice is compared with the best single fixed strategy "
-            "(DCT, α = 15). Wilcoxon signed-rank test with Holm correction.",
-            "Son, dondurulmuş test: modellərin öyrənmə zamanı heç görmədiyi **320 kontekst** "
-            "(160 əsas şəkil). AWSRE-nin hər şəkil üçün seçimi ən yaxşı tək sabit strategiya "
-            "(DCT, α = 15) ilə müqayisə olunur. Wilcoxon testi, Holm düzəlişi ilə.",
+            "The same 320 unseen contexts (160 host images) as Table 4.6.6. AWSRE's per-image choice "
+            "is compared with fixed DCT, α = 15. Wilcoxon signed-rank test with Holm correction.",
+            "Cədvəl 4.6.6-dakı eyni 320 görünməmiş kontekst (160 əsas şəkil). AWSRE-nin hər şəkil "
+            "üçün seçimi sabit DCT, α = 15 ilə müqayisə olunur. Wilcoxon testi, Holm düzəlişi ilə.",
         )
     )
     st.dataframe(_vs_fixed_table(), hide_index=True, use_container_width=True)
@@ -172,7 +271,6 @@ def show_research_results() -> None:
             "(+1.88 bənd, 95% CI −0.31 … +4.06), lakin bu fərq statistik əhəmiyyətli **deyil**.",
         )
     )
-
     st.markdown(t("#### Against other strategies", "#### Digər strategiyalarla müqayisə"))
     st.dataframe(_vs_other_baselines_table(), hide_index=True, use_container_width=True)
     st.caption(
@@ -186,8 +284,8 @@ def show_research_results() -> None:
         )
     )
 
-    st.divider()
-    st.subheader(t("Comparison with published methods", "Ədəbiyyatdakı metodlarla müqayisə"))
+
+def show_literature_comparison() -> None:
     st.info(
         t(
             "Descriptive only: **one host image**, 17 attacks. This is not a statistical test.",
@@ -208,75 +306,69 @@ def show_research_results() -> None:
         )
     )
 
-    st.divider()
-    show_limitations_and_future_work()
-
 
 def show_limitations_and_future_work() -> None:
     st.subheader(t("Limitations and future work", "Məhdudiyyətlər və gələcək iş"))
 
-    st.markdown(t("#### Limitations", "#### Məhdudiyyətlər"))
+    st.markdown(t("#### Limitations (sections 3.6, 4.6, 4.7, 4.9)", "#### Məhdudiyyətlər (3.6, 4.6, 4.7, 4.9)"))
     st.markdown(
         t(
-            "- **One strategy dominates.** Without the time criterion (MSE and BER only) AWSRE picks "
-            "DCT α = 15 in 318 of 320 test contexts. The oracle, using real measurements instead of "
-            "predictions, also picks DCT α = 15 in 84% of them, so this reflects the data, not a "
-            "model bias. Adaptivity pays off mainly under blur and when a minimum PSNR is required.\n"
-            "- **The methods AWSRE chooses from need the original photo to verify** (non-blind; "
-            "DCT-QIM, when included, is the exception), "
-            "and rotation or cropping destroys their mark. A separate blind prototype (32-bit ID, "
-            "research/robust_tiled) was tested on the site but was not reliable on real photos "
-            "(it often lost the mark even after mild JPEG), so it was removed from the site.\n"
-            "- **More methods did not help.** A follow-up run with 6 methods (DCT, DWT, DCT-SVD, "
-            "DWT-SVD, BLOCK-SVD, DCT-QIM; 30 strategies; 816,000 measurements on 800 host images) "
-            "was retrained and tested the same way. AWSRE reached the real Pareto front in 94.1% of "
-            "320 test contexts, while the fixed strategy DWT α = 15 reached it in 100%. The mean BER "
-            "prediction got weaker (R² 0.79) and AWSRE picked DCT in 96% of cases, whereas the "
-            "measurements favour DWT in 29%. The site therefore keeps the 3-method models.",
-            "- **Bir strategiya üstünlük təşkil edir.** Vaxt meyarı olmadan (yalnız MSE və BER) AWSRE "
-            "320 test kontekstindən 318-də DCT α = 15 seçir. Proqnoz əvəzinə real ölçmələrdən istifadə "
-            "edən oracle da onların 84%-də DCT α = 15 seçir, yəni bu, modelin meyli deyil, verilənlərin "
-            "özünü əks etdirir. Adaptivlik əsasən bulanıqlıqda və minimum PSNR tələb olunanda fayda verir.\n"
-            "- **AWSRE-nin seçdiyi metodlar yoxlama üçün orijinal şəkil tələb edir** (kor olmayan; "
-            "DCT-QIM, əgər daxildirsə, istisnadır), "
-            "fırlatma və kəsmə isə onların nişanını məhv edir. Ayrıca kor prototip (32-bit ID, "
-            "research/robust_tiled) saytda sınaqdan keçirildi, lakin real şəkillərdə etibarlı "
-            "olmadı (hətta yüngül JPEG-dən sonra nişanı tez-tez itirirdi), ona görə saytdan çıxarıldı.\n"
-            "- **Daha çox metod nəticəni yaxşılaşdırmadı.** 6 metodla (DCT, DWT, DCT-SVD, DWT-SVD, "
-            "BLOCK-SVD, DCT-QIM; 30 strategiya; 800 əsas şəkil üzrə 816 000 ölçmə) təkrar təcrübə "
-            "aparıldı, modellər eyni qaydada öyrədilib test olundu. AWSRE 320 test kontekstinin "
-            "94,1%-ində real Pareto cəbhəsinə düşdü, sabit DWT α = 15 isə 100%-ində. Orta BER "
-            "proqnozu zəiflədi (R² 0,79), AWSRE halların 96%-ində DCT seçdi, halbuki ölçmələrə görə "
-            "29% halda DWT daha yaxşıdır. Buna görə sayt 3 metodlu modellərlə işləyir.",
+            "- **AWSRE's advantage is confirmed on natural images** (MS-COCO, Oxford-IIIT Pet). On "
+            "other image types (medical, heritage, natural, satellite; Table 4.6.14) it no longer beats "
+            "the best fixed strategy, although it stays better than fixed DCT α = 15.\n"
+            "- **No advantage with equal weights** (Table 4.6.13). The gain appears when the user sets "
+            "a priority; the Pareto hit rate itself does not differ from a strategy-only model "
+            "(96.74% vs 96.52%, p = 0.33).\n"
+            "- **Embedding time is predicted poorly** (R² 0.42), so the speed priority rests on a weak "
+            "prediction.\n"
+            "- **The methods AWSRE chooses from need the original photo to verify** (non-blind; DCT-QIM is "
+            "the exception). Without registration, rotation and cropping destroy the mark; at a false-alarm "
+            "rate of 10⁻⁶, 74.7% of attack conditions are detected (Appendix F).\n"
+            "- **Hiding:** no method is statistically undetectable (detection error 4.3–36.1%, Table 4.7.1), "
+            "and only keyed or seeded methods protect the mark by secret information. Cryptographic security, "
+            "targeted removal and adaptive attackers are not evaluated; a learned regeneration attack removed "
+            "the mark in about 69% of cases in a pilot test.\n"
+            "- **More methods did not help the decision.** With 6 methods the BER prediction gets weaker "
+            "(R² 0.807–0.879 vs 0.888–0.929 with 3 methods, Table 4.6.21), so the site keeps the 3-method "
+            "models. A separate blind prototype (32-bit ID) was tried on the site and removed because it was "
+            "not reliable on real photos.",
+            "- **AWSRE-nin üstünlüyü təbii təsvirlərdə təsdiqlənib** (MS-COCO, Oxford-IIIT Pet). Başqa şəkil "
+            "növlərində (tibbi, mədəni irs, təbii, peyk; Cədvəl 4.6.14) ən yaxşı sabit strategiyadan üstün "
+            "deyil, lakin sabit DCT α = 15-dən yaxşı qalır.\n"
+            "- **Bərabər çəkilərdə üstünlük yoxdur** (Cədvəl 4.6.13). Qazanc istifadəçi prioritet verəndə "
+            "yaranır; Pareto uyğunluğunun özü yalnız strategiya modelindən fərqlənmir (96,74% və 96,52%, "
+            "p = 0,33).\n"
+            "- **Yeridilmə vaxtı zəif proqnozlaşdırılır** (R² 0,42), ona görə sürət prioriteti zəif "
+            "proqnoza əsaslanır.\n"
+            "- **AWSRE-nin seçdiyi üsullar yoxlama üçün orijinal şəkil tələb edir** (kor olmayan; DCT-QIM "
+            "istisnadır). Qeydiyyat olmadan fırlatma və kəsmə nişanı məhv edir; 10⁻⁶ yalançı həyəcan "
+            "ehtimalında hücum şəraitlərinin 74,7%-i aşkarlanır (Əlavə F).\n"
+            "- **Gizlilik:** heç bir üsul statistik aşkarlanmadan tam gizli deyil (aşkarlanma xətası "
+            "4,3–36,1%, Cədvəl 4.7.1), nişanı məxfi məlumata görə yalnız açarlı və ya toxumlu üsullar qoruyur. "
+            "Kriptoqrafik təhlükəsizlik, hədəfli silmə və adaptiv hücumçu qiymətləndirilməyib; pilot "
+            "sınaqda öyrənilmiş regenerasiya hücumu nişanı təxminən 69% halda silib.\n"
+            "- **Daha çox metod qərarı yaxşılaşdırmadı.** 6 metodda BER proqnozu zəifləyir (R² 0,807–0,879, "
+            "3 metodda 0,888–0,929; Cədvəl 4.6.21), ona görə sayt 3 metodlu modellərlə işləyir. Ayrıca kor "
+            "prototip (32-bit ID) saytda sınandı və real şəkillərdə etibarlı olmadığı üçün çıxarıldı.",
         )
     )
 
     st.markdown(t("#### Future work (not implemented)", "#### Gələcək iş (həyata keçirilməyib)"))
     st.markdown(
         t(
-            "- **Context-aware choice:** let the use case set the priority, e.g. medical images → "
-            "high PSNR, military images → low BER.\n"
-            "- **Attack scenarios:** choose the strategy for the attacks a photo is expected to face.\n"
-            "- **A stronger BER model** (e.g. attack-specific features or more data), so that adding embedding methods actually improves the choice.\n"
-            "- **Robust blind watermarking:** a mark that is verified without the original and "
-            "survives JPEG, cropping, downscaling, rotation and camera capture. The prototype in "
-            "research/robust_tiled is a starting point; it needs to work reliably on small and "
-            "real-world photos before it can be offered, and adding it to the ML strategies needs "
-            "new measurements and retraining.\n"
-            "- **A unique watermark per user (traceability):** once such a blind mark works, give "
-            "every recipient their own ID and keep a register, so a leaked copy can be traced back "
-            "to the person it was given to.",
-            "- **Kontekstə görə seçim:** istifadə sahəsi prioriteti təyin etsin, məsələn tibbi "
-            "şəkillər → yüksək PSNR, hərbi şəkillər → aşağı BER.\n"
-            "- **Hücum ssenariləri:** strategiyanı şəklin qarşılaşacağı hücumlara görə seçmək.\n"
-            "- **Daha güclü BER modeli** (məs. hücuma xas xüsusiyyətlər və ya daha çox məlumat), "
-            "ki yeni metodlar əlavə etmək seçimi həqiqətən yaxşılaşdırsın.\n"
-            "- **Dayanıqlı kor su nişanı:** orijinalsız yoxlanılan və JPEG, kəsmə, kiçiltmə, fırlatma "
-            "və kamera ilə çəkilişə dözən nişan. research/robust_tiled-dəki prototip başlanğıc "
-            "nöqtəsidir; təklif olunmazdan əvvəl kiçik və real şəkillərdə etibarlı işləməlidir, ML "
-            "strategiyalarına əlavə olunması isə yeni ölçmələr və yenidən öyrətmə tələb edir.\n"
-            "- **Hər istifadəçiyə unikal su nişanı (izlənə bilmə):** belə kor nişan işlədikdən sonra "
-            "hər alıcıya öz ID-sini vermək və reyestr saxlamaq ki, sızan nüsxənin kimə verildiyi "
-            "müəyyən edilə bilsin.",
+            "- **Validation on other image types** (medical, satellite, video) and against adaptive attackers.\n"
+            "- **Dynamic α update by attack regime** (tested in section 4.5 of the dissertation, not on this site).\n"
+            "- **A stronger BER and time model**, so that adding embedding methods actually improves the choice.\n"
+            "- **Robust blind watermarking:** a mark that is verified without the original and survives JPEG, "
+            "cropping, downscaling, rotation and camera capture.\n"
+            "- **A unique watermark per user (traceability):** once such a blind mark works, give every "
+            "recipient their own ID and keep a register.",
+            "- **Başqa şəkil növlərində validasiya** (tibbi, peyk, video) və adaptiv hücumçuya qarşı yoxlama.\n"
+            "- **Hücum rejiminə görə α-nın dinamik yenilənməsi** (dissertasiyanın 4.5-ində sınanıb, bu saytda yoxdur).\n"
+            "- **Daha güclü BER və vaxt modeli**, ki yeni üsullar əlavə etmək seçimi həqiqətən yaxşılaşdırsın.\n"
+            "- **Dayanıqlı kor su nişanı:** orijinalsız yoxlanılan və JPEG, kəsmə, kiçiltmə, fırlatma və "
+            "kamera ilə çəkilişə dözən nişan.\n"
+            "- **Hər istifadəçiyə unikal su nişanı (izlənə bilmə):** belə kor nişan işlədikdən sonra hər "
+            "alıcıya öz ID-sini vermək və reyestr saxlamaq.",
         )
     )

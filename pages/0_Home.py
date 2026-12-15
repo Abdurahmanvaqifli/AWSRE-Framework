@@ -67,10 +67,12 @@ from core.priorities import explain_choice, priority_picks
 from core.protect import measure_strategy
 from core.provenance import make_record, png_with_record, read_record
 from core.report import now_local_text, results_csv, results_pdf
+from core.watermark_bank import BANK_BY_FILE, WATERMARK_BANK, bank_mark
 from core.recommender import MODEL_SUMMARY, TRAINED_ALPHAS, TRAINED_METHODS
 from core.recommender import load_models as _load_models_uncached
 from i18n import t
 from research_results import show_research_results
+from dissertation_page import show_dissertation
 
 try:
     st.set_page_config(page_title="AWSRE", page_icon="🛡️", layout="centered")
@@ -112,9 +114,10 @@ def load_models():
 
 def _pareto_hit_text() -> str:
     """Pareto hit rate of the models in use: from model_summary.json for the
-    5-method models, the dissertation's 94.7% for the 3-method models."""
+    5-method models; for the 3-method models the dissertation's mean over
+    30 repeated splits (Table 4.6.12: 96.52 +- 0.91%)."""
     rate = ((MODEL_SUMMARY or {}).get("recommendation") or {}).get("pareto_hit_rate")
-    return f"{100 * rate:.1f}%" if rate is not None else "94.7%"
+    return f"{100 * rate:.1f}%" if rate is not None else "96.5%"
 
 
 def read_rgb(uploaded) -> np.ndarray:
@@ -170,15 +173,50 @@ def strategy_name(row) -> str:
     return ("🏆 " if row.is_awsre else "") + f"{row.method}, α = {row.alpha:g}"
 
 
+MARK_DEFAULT = "default"
+MARK_OWN = "own"
+
+
+def mark_option_label(option: str) -> str:
+    if option == MARK_DEFAULT:
+        return t("Built-in \"AW\" mark", "Daxili \"AW\" nişanı")
+    if option == MARK_OWN:
+        return t("My own logo (upload)", "Öz loqom (yüklə)")
+    mark = BANK_BY_FILE[option]
+    return t(
+        "Bank No. {n}: {kind} ({params})", "Bank № {n}: {kind} ({params})"
+    ).format(n=mark.number, kind=t(mark.kind_en, mark.kind_az), params=t(mark.params_en, mark.params_az))
+
+
 def custom_mark_input(key: str):
-    """Optional logo upload. Returns (mark, is_custom)."""
-    with st.expander(t("Use your own logo (optional)", "Öz loqonuz (istəyə bağlı)")):
-        logo = st.file_uploader(
-            t("Logo image", "Loqo şəkli"),
-            type=["png", "jpg", "jpeg", "bmp"],
-            key=key,
+    """Watermark choice: the built-in mark, one of the dissertation's 13
+    bank marks (Table 2.1.1) or an uploaded logo. Returns (mark, is_custom)."""
+    with st.expander(t("Watermark (default: \"AW\")", "Su nişanı (standart: \"AW\")")):
+        option = st.selectbox(
+            t("Which mark to hide", "Hansı nişan gizlədilsin"),
+            [MARK_DEFAULT, *[mark.file for mark in WATERMARK_BANK], MARK_OWN],
+            format_func=mark_option_label,
+            key=f"{key}_choice",
+            help=t(
+                "The 13 marks of the dissertation's watermark bank (Table 2.1.1, Appendix G) "
+                "or your own logo. Verify needs the same mark that was used in Protect.",
+                "Dissertasiyanın su nişanı bankının 13 nişanı (Cədvəl 2.1.1, Əlavə G) və ya öz "
+                "loqonuz. Yoxlama üçün \"Qoru\"da istifadə olunan eyni nişan seçilməlidir.",
+            ),
         )
-        mark = mark_from_image(np.asarray(Image.open(logo).convert("L"))) if logo else default_mark()
+        logo = None
+        if option == MARK_OWN:
+            logo = st.file_uploader(
+                t("Logo image", "Loqo şəkli"),
+                type=["png", "jpg", "jpeg", "bmp"],
+                key=key,
+            )
+        if logo is not None:
+            mark = mark_from_image(np.asarray(Image.open(logo).convert("L")))
+        elif option in BANK_BY_FILE:
+            mark = bank_mark(option)
+        else:
+            mark = default_mark()
         st.image(
             mark_preview(mark),
             caption=t("What gets hidden (32×32)", "Gizlədilən nişan (32×32)"),
@@ -186,11 +224,13 @@ def custom_mark_input(key: str):
         )
         st.caption(
             t(
-                "Bold, simple logos work best. Thin text disappears at 32×32.",
-                "Qalın, sadə loqolar ən yaxşısıdır. Nazik yazı 32×32-də itir.",
+                "Bold, simple marks work best. Thin text disappears at 32×32 "
+                "(e.g. bank No. 8).",
+                "Qalın, sadə nişanlar ən yaxşısıdır. Nazik yazı 32×32-də itir "
+                "(məs. bank № 8).",
             )
         )
-    return mark, logo is not None
+    return mark, option != MARK_DEFAULT
 
 
 # ============================================================
@@ -1568,12 +1608,20 @@ if model_errors:
     )
     st.stop()
 
-protect_tab, verify_tab, results_tab = st.tabs(
-    [t("Protect", "Qoru"), t("Verify", "Yoxla"), t("Research results", "Elmi nəticələr")]
+protect_tab, verify_tab, results_tab, dissertation_tab = st.tabs(
+    [
+        t("Protect", "Qoru"),
+        t("Verify", "Yoxla"),
+        t("Research results", "Elmi nəticələr"),
+        t("Dissertation", "Dissertasiya"),
+    ]
 )
 
 with results_tab:
     show_research_results()
+
+with dissertation_tab:
+    show_dissertation()
 
 
 # ============================================================
