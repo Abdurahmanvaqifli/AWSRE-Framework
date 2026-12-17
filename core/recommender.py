@@ -34,14 +34,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _PRIMARY_RESULTS_DIR = PROJECT_ROOT / "experiments" / "scientific_results"
 _BACKUP_RESULTS_DIR = PROJECT_ROOT / "experiments" / "scientific_results_v1_backup_3methods"
 
-# Hugging Face model repository. The site uses the dissertation's
-# 3-method models (decision 2026-11-15). The 5-method (+DCT-QIM) run in
-# research/five_method/ is reported as a limitation, not used for picks.
+# The site uses the 6-method LightGBM models kept in the code repository
+# (models/awsre_6method, ~30 MB; decision 2026-12-17, trained and evaluated
+# by research/stronger_models/train_site_models.py). If that folder is
+# missing, it falls back to the dissertation's 3-method models
+# (Hugging Face repository below).
+SIX_METHOD_RESULTS_DIR = PROJECT_ROOT / "models" / "awsre_6method"
 THREE_METHOD_MODEL_REPO = "avaqifli/awsre-models"
 
 
 def _has_models(folder: Path) -> bool:
     return (folder / "models" / "model_metadata.json").exists()
+
+
+def _has_six_method_models() -> bool:
+    return (SIX_METHOD_RESULTS_DIR / "model_metadata.json").exists()
 
 
 def _resolve_results_dir() -> Path:
@@ -55,9 +62,9 @@ def _resolve_results_dir() -> Path:
 
 
 def _download_models_if_missing() -> None:
-    """On the hosted website the trained models are not in the code
-    repository (they are large); fetch them once from Hugging Face."""
-    if _has_models(_PRIMARY_RESULTS_DIR) or _has_models(_BACKUP_RESULTS_DIR):
+    """Without the in-repository 6-method models, fetch the 3-method models
+    once from Hugging Face (they are too large for the code repository)."""
+    if _has_six_method_models() or _has_models(_PRIMARY_RESULTS_DIR) or _has_models(_BACKUP_RESULTS_DIR):
         return
     from huggingface_hub import snapshot_download
 
@@ -68,9 +75,10 @@ def _download_models_if_missing() -> None:
 
 
 _download_models_if_missing()
-RESULTS_DIR = _resolve_results_dir()
+USING_SIX_METHOD_MODELS = _has_six_method_models()
+RESULTS_DIR = SIX_METHOD_RESULTS_DIR if USING_SIX_METHOD_MODELS else _resolve_results_dir()
 USING_BACKUP_RESULTS = RESULTS_DIR == _BACKUP_RESULTS_DIR
-MODEL_DIR = RESULTS_DIR / "models"
+MODEL_DIR = RESULTS_DIR if USING_SIX_METHOD_MODELS else RESULTS_DIR / "models"
 
 CLEAN_QUALITY_MODEL_PATH = MODEL_DIR / "clean_quality_model.joblib"
 STRATEGY_PERFORMANCE_MODEL_PATH = MODEL_DIR / "strategy_performance_model.joblib"

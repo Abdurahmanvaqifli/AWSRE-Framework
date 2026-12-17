@@ -4,7 +4,7 @@ AWSRE robust blind watermark ("Dayanıqlı" mode on the site).
 Same algorithm as research/robust_tiled/robust_wm.py (the measured
 prototype), plus the wrappers the Protect & Verify page uses.
 
-It is NOT one of the 15 strategies the ML recommender chooses from and has
+It is NOT one of the strategies the ML recommender chooses from and has
 no predictions: everything shown for it on the site is measured.
 
 Idea (classic self-referencing / periodic watermark, Kutter 1998 style):

@@ -98,8 +98,9 @@ def _pct(value) -> str:
 
 def show_current_model_results() -> None:
     """Test-set results of the models the site is using now, read from
-    model_summary.json written when they were trained. Shown only for the
-    5-method models; nothing here is typed in by hand."""
+    model_summary.json written by research/stronger_models/train_site_models.py.
+    Not shown for the dissertation's 3-method models (no such file); nothing
+    here is typed in by hand."""
     summary = MODEL_SUMMARY
     if not summary:
         return
@@ -108,10 +109,14 @@ def show_current_model_results() -> None:
     best = rec.get("best_fixed_strategy") or {}
     st.subheader(t("Models in use: {k} methods", "İstifadə olunan modellər: {k} metod").format(k=len(summary["methods"])))
     st.markdown(t(
-        "The site now chooses among **{n} strategies** ({m}; α {a}). Trained on {rows:,} measurements "
-        "from {hosts} host images; tested on host images never seen in training ({ctx} test contexts).",
-        "Sayt indi **{n} strategiya** arasından seçir ({m}; α {a}). {hosts} əsas şəkil üzrə {rows:,} "
-        "ölçmə ilə öyrədilib; öyrənmədə görülməmiş şəkillər üzərində test olunub ({ctx} test konteksti).",
+        "The site chooses among **{n} strategies** ({m}; α {a}). Trained on {rows:,} measurements "
+        "from {hosts} host images. Tested with 5-fold cross-validation grouped by host image: each of the "
+        "{ctx} contexts is predicted by a model that never saw its host image. These models (LightGBM, one "
+        "robustness model per attack) were built after the dissertation; they are not its results.",
+        "Sayt **{n} strategiya** arasından seçir ({m}; α {a}). {hosts} əsas şəkil üzrə {rows:,} ölçmə ilə "
+        "öyrədilib. Şəkilə görə qruplaşdırılmış 5 qatlı çarpaz yoxlama ilə test olunub: {ctx} kontekstin "
+        "hər biri öz şəklini heç görməmiş model ilə proqnozlaşdırılıb. Bu modellər (LightGBM, hər hücuma "
+        "ayrıca dayanıqlılıq modeli) dissertasiyadan sonra qurulub, dissertasiyanın nəticəsi deyil.",
     ).format(
         n=summary["strategies"], m=", ".join(summary["methods"]),
         a=", ".join(f"{a:g}" for a in summary["alphas"]),
@@ -120,29 +125,64 @@ def show_current_model_results() -> None:
     st.dataframe(pd.DataFrame([
         {t("Prediction", "Proqnoz"): "PSNR", "R²": f"{r2.get('clean_psnr', float('nan')):.3f}"},
         {t("Prediction", "Proqnoz"): "SSIM", "R²": f"{r2.get('clean_ssim', float('nan')):.3f}"},
-        {t("Prediction", "Proqnoz"): t("BER after attacks (mean)", "Hücumdan sonra BER (orta)"),
+        {t("Prediction", "Proqnoz"): t("BER after attacks (mean of 16)", "Hücumdan sonra BER (16-nın ortası)"),
          "R²": f"{r2.get('mean_attack_ber', float('nan')):.3f}"},
         {t("Prediction", "Proqnoz"): t("Embedding time", "Yerləşdirmə vaxtı"),
          "R²": f"{r2.get('embedding_time_seconds', float('nan')):.3f}"},
     ]), hide_index=True, use_container_width=True)
-    st.dataframe(pd.DataFrame([
+
+    def _excess(value) -> str:
+        return "—" if value is None else f"{float(value):.3f}"
+
+    by_hit = rec.get("best_fixed_by_pareto_hit") or {}
+    hit_col = t("Pareto hit rate", "Pareto uğur faizi")
+    ex_col = t("Distance beyond the ideal choice (lower is better)", "İdeal seçimdən artıq məsafə (az yaxşıdır)")
+    rows = [
         {t("Choice", "Seçim"): t("AWSRE (all {k} methods)", "AWSRE (bütün {k} metod)").format(k=len(summary["methods"])),
-         t("Pareto hit rate", "Pareto uğur faizi"): _pct(rec.get("pareto_hit_rate"))},
+         hit_col: _pct(rec.get("pareto_hit_rate")), ex_col: _excess(rec.get("mean_utopia_excess"))},
         {t("Choice", "Seçim"): t("Best fixed strategy: {m}, α = {a:g}", "Ən yaxşı sabit strategiya: {m}, α = {a:g}").format(
             m=best.get("method", "?"), a=float(best.get("alpha", 0))),
-         t("Pareto hit rate", "Pareto uğur faizi"): _pct(best.get("pareto_hit_rate"))},
-        {t("Choice", "Seçim"): t("AWSRE limited to the old 3 methods", "AWSRE yalnız köhnə 3 metodla"),
-         t("Pareto hit rate", "Pareto uğur faizi"): _pct(rec.get("old3_only_pareto_hit_rate_within_all"))},
-    ]), hide_index=True, use_container_width=True)
+         hit_col: _pct(best.get("pareto_hit_rate")), ex_col: _excess(best.get("mean_utopia_excess"))},
+    ]
+    if by_hit:
+        rows.append({t("Choice", "Seçim"): t("Fixed {m}, α = {a:g} (highest Pareto hit)",
+                                             "Sabit {m}, α = {a:g} (ən yüksək Pareto uğuru)").format(
+            m=by_hit.get("method", "?"), a=float(by_hit.get("alpha", 0))),
+            hit_col: _pct(by_hit.get("pareto_hit_rate")), ex_col: _excess(by_hit.get("mean_utopia_excess"))})
+    rows.append({t("Choice", "Seçim"): t("AWSRE limited to the old 3 methods", "AWSRE yalnız köhnə 3 metodla"),
+                 hit_col: _pct(rec.get("old3_only_pareto_hit_rate_within_all")),
+                 ex_col: _excess(rec.get("old3_only_mean_utopia_excess"))})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    paired = rec.get("paired_vs_best_fixed") or {}
     shares = rec.get("awsre_pick_share_by_method") or {}
+    oracle = rec.get("oracle_pick_share_by_method") or {}
+    if paired:
+        st.caption(t(
+            "Against {m}, α = {a:g} on the same contexts (95% bootstrap interval over host images): Pareto hit "
+            "{dh:+.1f} points [{h0:+.1f}; {h1:+.1f}], distance beyond the ideal choice {du:+.4f} [{u0:+.4f}; {u1:+.4f}].",
+            "Eyni kontekstlərdə {m}, α = {a:g} ilə müqayisə (şəkillər üzrə bootstrap, 95% interval): Pareto uğuru "
+            "{dh:+.1f} bənd [{h0:+.1f}; {h1:+.1f}], ideal seçimdən artıq məsafə {du:+.4f} [{u0:+.4f}; {u1:+.4f}].",
+        ).format(m=best.get("method", "?"), a=float(best.get("alpha", 0)),
+                 dh=100 * paired["pareto_hit_diff"], h0=100 * paired["pareto_hit_diff_ci95"][0],
+                 h1=100 * paired["pareto_hit_diff_ci95"][1], du=paired["utopia_excess_diff"],
+                 u0=paired["utopia_excess_diff_ci95"][0], u1=paired["utopia_excess_diff_ci95"][1]))
     st.caption(t(
-        "Pareto hit = the chosen strategy is on the real (measured) Pareto front of all {n} strategies. "
-        "With more strategies the front is larger, so these rates are not directly comparable with "
-        "the dissertation's 3-method numbers below. How often AWSRE picks each method: {s}.",
+        "Pareto hit = the chosen strategy is on the real (measured) Pareto front of all {n} strategies. A strategy "
+        "at one end of the front (e.g. always the least distortion) gets a high Pareto hit while being far from "
+        "a balanced choice, so the distance to the ideal point is shown too: the real normalised distance of "
+        "the chosen strategy minus that of the best possible choice (0 = always the ideal choice). With more "
+        "strategies the front is larger, so these rates are not directly comparable with the dissertation's "
+        "3-method numbers below. How often AWSRE picks each method: {s}. How often each method is the real "
+        "ideal choice: {o}.",
         "Pareto uğuru = seçilən strategiya bütün {n} strategiyanın real (ölçülmüş) Pareto cəbhəsindədir. "
-        "Strategiya çox olduqca cəbhə böyüyür, ona görə bu faizlər aşağıdakı dissertasiya "
-        "(3 metod) rəqəmləri ilə birbaşa müqayisə olunmur. AWSRE hər metodu nə qədər seçir: {s}.",
-    ).format(n=summary["strategies"], s=", ".join(f"{k} {100 * v:.0f}%" for k, v in shares.items())))
+        "Cəbhənin bir ucundakı strategiya (məsələn, həmişə ən az təhrif) balanslı seçimdən uzaq olsa da yüksək "
+        "Pareto uğuru alır, ona görə ideal nöqtəyə məsafə də göstərilir: seçilən strategiyanın real normallaşdırılmış "
+        "məsafəsi çıxılsın mümkün olan ən yaxşı seçiminki (0 = həmişə ideal seçim). Strategiya çox olduqca "
+        "cəbhə böyüyür, ona görə bu faizlər aşağıdakı dissertasiya (3 metod) rəqəmləri ilə birbaşa müqayisə "
+        "olunmur. AWSRE hər metodu nə qədər seçir: {s}. Real ölçülərə görə hər metod nə qədər ideal seçimdir: {o}.",
+    ).format(n=summary["strategies"],
+             s=", ".join(f"{k} {100 * v:.0f}%" for k, v in shares.items()),
+             o=", ".join(f"{k} {100 * v:.0f}%" for k, v in oracle.items())))
     st.divider()
 
 
@@ -324,8 +364,10 @@ def show_limitations_and_future_work() -> None:
             "- **No advantage with equal weights** (Table 4.6.13). The gain appears when the user sets "
             "a priority; the Pareto hit rate itself does not differ from a strategy-only model "
             "(96.74% vs 96.52%, p = 0.33).\n"
-            "- **Embedding time is predicted poorly** (R² 0.42), so the speed priority rests on a weak "
-            "prediction.\n"
+            "- **Embedding time is predicted poorly** (R² 0.42 in the dissertation, 0.61 with the site's new "
+            "models), so the speed priority rests on a weak prediction. Even the real mean time per method, α "
+            "and image size explains only about 73% of the variation: the rest is measurement noise, which no "
+            "model can predict.\n"
             "- **The dynamic α update helps only when the best α differs between attack regimes** (Table 4.5.7): "
             "−8.5% loss with 8 strong attacks, none with the 5 standard attacks of protocol 2. On the Protect page "
             "it runs on one photo, with μ and σ from that same photo, so it is a demonstration, not a validation.\n"
@@ -336,9 +378,11 @@ def show_limitations_and_future_work() -> None:
             "and only keyed or seeded methods protect the mark by secret information. Cryptographic security, "
             "targeted removal and adaptive attackers are not evaluated; a learned regeneration attack removed "
             "the mark in about 69% of cases in a pilot test.\n"
-            "- **More methods did not help the decision.** With 6 methods the BER prediction gets weaker "
-            "(R² 0.807–0.879 vs 0.888–0.929 with 3 methods, Table 4.6.21), so the site keeps the 3-method "
-            "models. A separate blind prototype (32-bit ID) was tried on the site and removed because it was "
+            "- **New methods are rarely the best choice.** In the dissertation, with 6 methods the BER prediction "
+            "got weaker (R² 0.807–0.879 vs 0.888–0.929 with 3 methods, Table 4.6.21). The site now uses stronger "
+            "6-method models (BER R² 0.89, see above), but even in the real measurements BLOCK-SVD, DCT-QIM and "
+            "DCT-SVD are almost never the ideal choice and DWT-SVD only in about 5% of contexts, so the gain "
+            "comes mainly from choosing better between DCT and DWT. A separate blind prototype (32-bit ID) was tried on the site and removed because it was "
             "not reliable on real photos.",
             "- **AWSRE-nin üstünlüyü təbii təsvirlərdə təsdiqlənib** (MS-COCO, Oxford-IIIT Pet). Başqa şəkil "
             "növlərində (tibbi, mədəni irs, təbii, peyk; Cədvəl 4.6.14) ən yaxşı sabit strategiyadan üstün "
@@ -346,8 +390,9 @@ def show_limitations_and_future_work() -> None:
             "- **Bərabər çəkilərdə üstünlük yoxdur** (Cədvəl 4.6.13). Qazanc istifadəçi prioritet verəndə "
             "yaranır; Pareto uyğunluğunun özü yalnız strategiya modelindən fərqlənmir (96,74% və 96,52%, "
             "p = 0,33).\n"
-            "- **Yeridilmə vaxtı zəif proqnozlaşdırılır** (R² 0,42), ona görə sürət prioriteti zəif "
-            "proqnoza əsaslanır.\n"
+            "- **Yeridilmə vaxtı zəif proqnozlaşdırılır** (dissertasiyada R² 0,42, saytın yeni modellərində 0,61), "
+            "ona görə sürət prioriteti zəif proqnoza əsaslanır. Hətta metod, α və şəkil ölçüsü üzrə real orta vaxt "
+            "dəyişkənliyin yalnız ~73%-ni izah edir: qalanı ölçmə küyüdür və onu heç bir model proqnozlaşdıra bilməz.\n"
             "- **Dinamik α yeniləməsi yalnız ən yaxşı α hücum rejimləri arasında fərqləndikdə fayda verir** "
             "(Cədvəl 4.5.7): 8 güclü hücumda itki −8,5%, 2-ci protokolun 5 standart hücumunda fayda yoxdur. "
             "\"Qoru\" səhifəsində o bir şəkil üzərində, μ və σ elə həmin şəkildən götürülməklə işləyir, ona görə "
@@ -359,8 +404,11 @@ def show_limitations_and_future_work() -> None:
             "4,3–36,1%, Cədvəl 4.7.1), nişanı məxfi məlumata görə yalnız açarlı və ya toxumlu üsullar qoruyur. "
             "Kriptoqrafik təhlükəsizlik, hədəfli silmə və adaptiv hücumçu qiymətləndirilməyib; pilot "
             "sınaqda öyrənilmiş regenerasiya hücumu nişanı təxminən 69% halda silib.\n"
-            "- **Daha çox metod qərarı yaxşılaşdırmadı.** 6 metodda BER proqnozu zəifləyir (R² 0,807–0,879, "
-            "3 metodda 0,888–0,929; Cədvəl 4.6.21), ona görə sayt 3 metodlu modellərlə işləyir. Ayrıca kor "
+            "- **Yeni metodlar nadir hallarda ən yaxşı seçimdir.** Dissertasiyada 6 metodda BER proqnozu zəifləyirdi "
+            "(R² 0,807–0,879, 3 metodda 0,888–0,929; Cədvəl 4.6.21). Sayt indi daha güclü 6 metodlu modellərlə "
+            "işləyir (BER R² 0,89, yuxarıya baxın), amma real ölçülərdə də BLOCK-SVD, DCT-QIM və DCT-SVD demək "
+            "olar ki, heç vaxt ideal seçim deyil, DWT-SVD isə kontekstlərin yalnız ~5%-ində. Ona görə qazanc əsasən "
+            "DCT və DWT arasında daha yaxşı seçimdən gəlir. Ayrıca kor "
             "prototip (32-bit ID) saytda sınandı və real şəkillərdə etibarlı olmadığı üçün çıxarıldı.",
         )
     )
@@ -369,13 +417,15 @@ def show_limitations_and_future_work() -> None:
     st.markdown(
         t(
             "- **Validation on other image types** (medical, satellite, video) and against adaptive attackers.\n"
-            "- **A stronger BER and time model**, so that adding embedding methods actually improves the choice.\n"
+            "- **More precise time measurement** (repeat each embedding and take the median), so that the speed "
+            "criterion rests on a reliable prediction; and embedding methods that are actually best for some photos.\n"
             "- **Robust blind watermarking:** a mark that is verified without the original and survives JPEG, "
             "cropping, downscaling, rotation and camera capture.\n"
             "- **A unique watermark per user (traceability):** once such a blind mark works, give every "
             "recipient their own ID and keep a register.",
             "- **Başqa şəkil növlərində validasiya** (tibbi, peyk, video) və adaptiv hücumçuya qarşı yoxlama.\n"
-            "- **Daha güclü BER və vaxt modeli**, ki yeni üsullar əlavə etmək seçimi həqiqətən yaxşılaşdırsın.\n"
+            "- **Vaxtın daha dəqiq ölçülməsi** (hər yerləşdirməni bir neçə dəfə ölçüb medianı götürmək), ki sürət "
+            "meyarı etibarlı proqnoza əsaslansın; və bəzi şəkillər üçün həqiqətən ən yaxşı olan yeni üsullar.\n"
             "- **Dayanıqlı kor su nişanı:** orijinalsız yoxlanılan və JPEG, kəsmə, kiçiltmə, fırlatma və "
             "kamera ilə çəkilişə dözən nişan.\n"
             "- **Hər istifadəçiyə unikal su nişanı (izlənə bilmə):** belə kor nişan işlədikdən sonra hər "

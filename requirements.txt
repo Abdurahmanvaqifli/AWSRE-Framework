@@ -9,5 +9,6 @@ scikit-learn==1.6.1
 scipy==1.15.2
 PyWavelets==1.8.0
 joblib==1.4.2
+lightgbm==4.6.0
 huggingface_hub
 fpdf2==2.8.3
