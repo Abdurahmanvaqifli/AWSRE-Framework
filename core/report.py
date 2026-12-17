@@ -116,6 +116,7 @@ def results_pdf(
     difference_gain: float,
     attack_label,                    # callable(attack, parameter) -> str
     domain=None,                     # core.domain_priority.DomainChoice or None
+    dynamic=None,                    # core.dynamic_alpha.DynamicChoice or None
     awsre_winner=None,               # (method, alpha) AWSRE chose; default: awsre_row
     sweep: Optional[Sequence] = None,
     methods: Optional[Sequence] = None,
@@ -183,6 +184,14 @@ def results_pdf(
               f"{r.ber:.1%}", f"{r.correlation:.3f}", f"{r.utility:.3f}"] for r in domain.rows],
             [24, 30, 30, 30, 30, 30],
         )
+        if dynamic is not None and dynamic.regime is not None:
+            paragraph(_tr(
+                az,
+                "Expected attack regime {r} (dissertation 3.2.6): the photo was also attacked with 8 strong attacks "
+                "at every α and α_dyn = {a:g} = argmax Σ λ_j·u_j(α) was used for protection instead of α* = {s:g}.",
+                "Gözlənilən hücum rejimi {r} (dissertasiya 3.2.6): şəkil hər α-da 8 güclü hücumla da yoxlanılıb və "
+                "qoruma üçün α* = {s:g} əvəzinə α_dyn = {a:g} = argmax Σ λ_j·u_j(α) istifadə olunub.",
+            ).format(r=dynamic.regime.name_en if not az else dynamic.regime.name_az, a=dynamic.alpha, s=domain.alpha))
         paragraph(_tr(az, "For comparison, AWSRE's predictions without a domain label:",
                       "Müqayisə üçün, tətbiq etiketi olmadan AWSRE proqnozları:"))
     paragraph(
