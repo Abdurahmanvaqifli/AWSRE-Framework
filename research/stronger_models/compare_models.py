@@ -67,7 +67,7 @@ def load(data_dir: str, tag: str) -> tuple[pd.DataFrame, list[str], list[str]]:
     df = df.dropna(subset=["clean_mse", "embedding_time_seconds"] + ber_cols)
     df = df[df["clean_mse"] > 0]
     features = [c for c in ctx.columns if c.startswith("host_") or (
-        c.startswith("watermark_") and c not in ("watermark_hash", "watermark_name"))]
+        c.startswith("watermark_") and c not in ("watermark_hash", "watermark_name", "watermark_pair_index"))]
     if "actual_watermark_size" in ctx.columns:
         features.append("actual_watermark_size")
     features = [c for c in features if pd.api.types.is_numeric_dtype(df[c])]
@@ -134,10 +134,11 @@ def utopia_distance(actual: np.ndarray) -> np.ndarray:
 
 def evaluate_picks(test: pd.DataFrame, pred: np.ndarray, strategies: list[tuple]) -> dict:
     test = test.assign(_p0=pred[:, 0], _p1=pred[:, 1], _p2=pred[:, 2])
-    rows, fixed = [], []
+    rows, fixed, hosts = [], [], []
     for _, g in test.groupby("ctx_id", sort=False):
         if len(g) != len(strategies):
             continue
+        hosts.append(g["image_hash"].iloc[0])
         g = g.set_index(["method", "alpha"]).loc[strategies]
         actual = g[OBJECTIVES].to_numpy(float)
         mask = pareto_mask(actual)
@@ -157,7 +158,8 @@ def evaluate_picks(test: pd.DataFrame, pred: np.ndarray, strategies: list[tuple]
         "contexts": len(r), "pareto_hit": r[:, 0].mean(), "oracle_match": r[:, 1].mean(),
         "utopia_excess": r[:, 2].mean(), "fixed": fixed_df,
         "pick_share": {f"{k[0]} a{k[1]:g}": round(v, 4) for k, v in picks.items()},
-        "per_context_excess": r[:, 2],
+        "per_context_excess": r[:, 2], "per_context_hit": r[:, 0],
+        "fixed_per_context": f, "hosts": np.array(hosts),
     }
 
 
@@ -250,7 +252,30 @@ def main(data_dir: str, tag: str, out_dir: str) -> None:
         rec = evaluate_picks(df, preds[v], strategies)
         fixed_tables[v] = rec.pop("fixed")
         excess = rec.pop("per_context_excess")
-        report["variants"][v] = {"r2": r2, "r2_log": r2_log, "within_context_spearman": rho, **rec,
+        hit = rec.pop("per_context_hit")
+        fpc = rec.pop("fixed_per_context")
+        hosts = rec.pop("hosts")
+        # paired comparison with the best fixed strategy (by utopia excess),
+        # bootstrap over hosts (2 contexts share a host)
+        fixed_ue = fpc[:, :, 1].mean(0)
+        b = int(np.argmin(fixed_ue))
+        d_ue = excess - fpc[:, b, 1]
+        d_hit = hit - fpc[:, b, 0]
+        uh, inv = np.unique(hosts, return_inverse=True)
+        rng = np.random.default_rng(SEED)
+        boot_ue, boot_hit = [], []
+        for _ in range(2000):
+            pick = rng.integers(0, len(uh), len(uh))
+            w = np.bincount(pick, minlength=len(uh))[inv]
+            boot_ue.append((w * d_ue).sum() / w.sum())
+            boot_hit.append((w * d_hit).sum() / w.sum())
+        paired = {"vs": f"{strategies[b][0]} a{strategies[b][1]:g}",
+                  "utopia_excess_diff": float(d_ue.mean()),
+                  "utopia_excess_diff_ci95": [float(np.percentile(boot_ue, q)) for q in (2.5, 97.5)],
+                  "pareto_hit_diff": float(d_hit.mean()),
+                  "pareto_hit_diff_ci95": [float(np.percentile(boot_hit, q)) for q in (2.5, 97.5)],
+                  "contexts_better": int((d_ue < -1e-12).sum()), "contexts_worse": int((d_ue > 1e-12).sum())}
+        report["variants"][v] = {"r2": r2, "r2_log": r2_log, "within_context_spearman": rho, **rec, "paired_vs_best_fixed": paired,
                                  "utopia_excess_ci95": [float(np.percentile(
                                      [np.random.default_rng(i).choice(excess, len(excess)).mean() for i in range(1000)], q))
                                      for q in (2.5, 97.5)]}
