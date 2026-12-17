@@ -1,0 +1,226 @@
+{
+  "tag": "five",
+  "rows": 48000,
+  "contexts": 1600,
+  "hosts": 800,
+  "methods": [
+    "BLOCK-SVD",
+    "DCT",
+    "DCT-QIM",
+    "DCT-SVD",
+    "DWT",
+    "DWT-SVD"
+  ],
+  "alphas": [
+    10.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0
+  ],
+  "folds": 5,
+  "time_r2_of_method_alpha_size_cell_means_in_sample": 0.7260594215740332,
+  "variants": {
+    "baseline": {
+      "r2": {
+        "clean_mse": 0.9889095897845164,
+        "mean_attack_ber": 0.81253752172015,
+        "embedding_time_seconds": 0.630430980184967
+      },
+      "r2_log": {
+        "log_clean_mse": 0.9918261736036503,
+        "log_time": 0.7704685373815735
+      },
+      "within_context_spearman": {
+        "clean_mse": 0.9964378457753742,
+        "mean_attack_ber": 0.9332618666259571,
+        "embedding_time_seconds": 0.8737754201574347
+      },
+      "contexts": 1600,
+      "pareto_hit": 0.94375,
+      "oracle_match": 0.523125,
+      "utopia_excess": 0.04482766865270751,
+      "pick_share": {
+        "DCT a15": 0.9031,
+        "DCT a10": 0.0488,
+        "DWT a25": 0.025,
+        "DWT a30": 0.0231
+      },
+      "paired_vs_best_fixed": {
+        "vs": "DCT a15",
+        "utopia_excess_diff": -0.0029102688591043703,
+        "utopia_excess_diff_ci95": [
+          -0.0054705514993156484,
+          -0.0006926053202365877
+        ],
+        "pareto_hit_diff": 0.00125,
+        "pareto_hit_diff_ci95": [
+          -0.00375,
+          0.00625
+        ],
+        "contexts_better": 91,
+        "contexts_worse": 64
+      },
+      "utopia_excess_ci95": [
+        0.03991520789310966,
+        0.0500577577110779
+      ]
+    },
+    "improved_et": {
+      "r2": {
+        "clean_mse": 0.9909938633612962,
+        "mean_attack_ber": 0.8668121217189676,
+        "embedding_time_seconds": 0.6063728371491546
+      },
+      "r2_log": {
+        "log_clean_mse": 0.9940310908483775,
+        "log_time": 0.7906246169718629
+      },
+      "within_context_spearman": {
+        "clean_mse": 0.9964439636841617,
+        "mean_attack_ber": 0.9482078463705352,
+        "embedding_time_seconds": 0.8753569283168561
+      },
+      "contexts": 1600,
+      "pareto_hit": 0.9625,
+      "oracle_match": 0.549375,
+      "utopia_excess": 0.03893010604815461,
+      "pick_share": {
+        "DCT a15": 0.785,
+        "DWT a25": 0.1044,
+        "DWT a30": 0.0462,
+        "DCT a10": 0.0419,
+        "DWT a20": 0.015,
+        "DWT-SVD a20": 0.0037,
+        "DWT-SVD a25": 0.0019,
+        "DWT-SVD a30": 0.0013,
+        "DWT-SVD a15": 0.0006
+      },
+      "paired_vs_best_fixed": {
+        "vs": "DCT a15",
+        "utopia_excess_diff": -0.008807831463657271,
+        "utopia_excess_diff_ci95": [
+          -0.013023373917330567,
+          -0.005067026303756229
+        ],
+        "pareto_hit_diff": 0.02,
+        "pareto_hit_diff_ci95": [
+          0.0125,
+          0.028125
+        ],
+        "contexts_better": 217,
+        "contexts_worse": 127
+      },
+      "utopia_excess_ci95": [
+        0.03497603883877381,
+        0.04362170307828072
+      ]
+    },
+    "improved_gbm": {
+      "r2": {
+        "clean_mse": 0.9923451983687316,
+        "mean_attack_ber": 0.8915930822054304,
+        "embedding_time_seconds": 0.6051597110068421
+      },
+      "r2_log": {
+        "log_clean_mse": 0.9951115990476039,
+        "log_time": 0.7894286684660121
+      },
+      "within_context_spearman": {
+        "clean_mse": 0.996801861410109,
+        "mean_attack_ber": 0.9575022772269334,
+        "embedding_time_seconds": 0.874232434892553
+      },
+      "contexts": 1600,
+      "pareto_hit": 0.965,
+      "oracle_match": 0.545,
+      "utopia_excess": 0.038702845567603325,
+      "pick_share": {
+        "DCT a15": 0.7438,
+        "DWT a25": 0.1281,
+        "DWT a30": 0.0531,
+        "DCT a10": 0.0488,
+        "DWT a20": 0.0181,
+        "DWT-SVD a25": 0.005,
+        "DWT-SVD a20": 0.0031
+      },
+      "paired_vs_best_fixed": {
+        "vs": "DCT a15",
+        "utopia_excess_diff": -0.009035091944208557,
+        "utopia_excess_diff_ci95": [
+          -0.013372329041373882,
+          -0.004961976316431601
+        ],
+        "pareto_hit_diff": 0.0225,
+        "pareto_hit_diff_ci95": [
+          0.01375,
+          0.03125
+        ],
+        "contexts_better": 247,
+        "contexts_worse": 163
+      },
+      "utopia_excess_ci95": [
+        0.03433897488799331,
+        0.043173231943087
+      ]
+    },
+    "centered_et": {
+      "r2": {},
+      "r2_log": {
+        "log_clean_mse_centred": 0.996180059926383,
+        "log_time_centred": 0.8555650906658363
+      },
+      "within_context_spearman": {
+        "clean_mse": 0.9966461327609136,
+        "mean_attack_ber": 0.9482078463705352,
+        "embedding_time_seconds": 0.8757449795854154
+      },
+      "contexts": 1600,
+      "pareto_hit": 0.9625,
+      "oracle_match": 0.54625,
+      "utopia_excess": 0.0390728006578077,
+      "pick_share": {
+        "DCT a15": 0.7794,
+        "DWT a25": 0.1037,
+        "DWT a30": 0.0506,
+        "DCT a10": 0.0437,
+        "DWT a20": 0.0156,
+        "DWT-SVD a20": 0.0025,
+        "DWT-SVD a30": 0.0019,
+        "DWT-SVD a25": 0.0019,
+        "DWT-SVD a15": 0.0006
+      },
+      "paired_vs_best_fixed": {
+        "vs": "DCT a15",
+        "utopia_excess_diff": -0.008665136854004185,
+        "utopia_excess_diff_ci95": [
+          -0.012954721128973263,
+          -0.004857923346479218
+        ],
+        "pareto_hit_diff": 0.02,
+        "pareto_hit_diff_ci95": [
+          0.0125,
+          0.028125
+        ],
+        "contexts_better": 220,
+        "contexts_worse": 133
+      },
+      "utopia_excess_ci95": [
+        0.03503246297349621,
+        0.04383047654840473
+      ]
+    }
+  },
+  "best_fixed_by_utopia_excess": {
+    "method": "DCT",
+    "alpha": 15.0,
+    "pareto_hit": 0.9425,
+    "utopia_excess": 0.0477379375118119
+  },
+  "best_fixed_by_pareto_hit": {
+    "method": "DWT",
+    "alpha": 10.0,
+    "pareto_hit": 1.0,
+    "utopia_excess": 0.4132880875024077
+  }
+}
