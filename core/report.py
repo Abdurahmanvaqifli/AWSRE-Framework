@@ -39,6 +39,8 @@ def results_csv(
     awsre_row,
     wpsnr_value: float,
     sweep: Optional[Sequence] = None,
+    methods: Optional[Sequence] = None,
+    privacy=None,
 ) -> bytes:
     """One table, one row per value: section, item, parameter, predicted,
     measured, unit. Reads in Excel and pandas alike."""
@@ -68,6 +70,19 @@ def results_csv(
                          number(outcome.predicted_ber), number(outcome.ber), "BER"])
     for outcome in sweep or []:
         writer.writerow(["lab_attack", outcome.attack, f"{outcome.parameter:g}", "", number(outcome.ber), "BER"])
+    for r in methods or []:
+        tag = f"{r.method} a{r.alpha:g}"
+        writer.writerow(["method_compare", tag, "PSNR", "", number(r.psnr), "dB"])
+        writer.writerow(["method_compare", tag, "WPSNR", "", number(r.wpsnr), "dB"])
+        writer.writerow(["method_compare", tag, "SSIM", "", number(r.ssim), ""])
+        writer.writerow(["method_compare", tag, "mean_attack_BER_16", "", number(r.mean_attack_ber), "fraction"])
+        writer.writerow(["method_compare", tag, "attacks_survived_of_16", "", r.attacks_survived, ""])
+        writer.writerow(["method_compare", tag, "embed_seconds", "", number(r.embed_seconds), "s"])
+    if privacy is not None:
+        for name in ("psnr", "wpsnr", "ssim", "detection_error_pct", "detection_auc",
+                     "right_original_ber", "wrong_original_ber"):
+            value = getattr(privacy, name)
+            writer.writerow(["privacy", name, "", "", "" if value is None else number(float(value)), ""])
     # utf-8-sig: Excel then opens Azerbaijani letters correctly.
     return buffer.getvalue().encode("utf-8-sig")
 
@@ -103,6 +118,8 @@ def results_pdf(
     domain=None,                     # core.domain_priority.DomainChoice or None
     awsre_winner=None,               # (method, alpha) AWSRE chose; default: awsre_row
     sweep: Optional[Sequence] = None,
+    methods: Optional[Sequence] = None,
+    privacy=None,
     found_threshold: float = 0.30,
 ) -> bytes:
     from fpdf import FPDF
@@ -269,6 +286,47 @@ def results_pdf(
             ],
             [80, 40, 60],
         )
+
+    if privacy is not None:
+        heading(_tr(az, "Hiding: three levels (measured)", "Gizlilik: üç səviyyə (ölçülüb)"))
+        stego = ("—" if privacy.detection_error_pct is None
+                 else f"{privacy.detection_error_pct:.1f}% / {privacy.detection_auc:.3f}")
+        table(
+            [_tr(az, "Level", "Səviyyə"), _tr(az, "Measure", "Ölçü"), _tr(az, "Value", "Dəyər")],
+            [
+                [_tr(az, "Visual", "Vizual"), "PSNR / WPSNR / SSIM", f"{privacy.psnr:.2f} dB / {privacy.wpsnr:.2f} dB / {privacy.ssim:.4f}"],
+                [_tr(az, "Statistical", "Statistik"), _tr(az, "P_E / AUC (Table 4.7.1)", "P_E / AUC (Cədvəl 4.7.1)"), stego],
+                [_tr(az, "Secret", "Məxfi"), _tr(az, "BER right / wrong original", "BER doğru / yanlış orijinal"),
+                 f"{privacy.right_original_ber:.1%} / {privacy.wrong_original_ber:.1%}"],
+            ],
+            [30, 70, 80],
+        )
+        paragraph(_tr(
+            az,
+            "Visual and secret levels measured on this photo; the statistical level is the dissertation's "
+            "result for this method and α. Not claimed: cryptographic strength of a key, key-recovery attacks, "
+            "adaptive steganalysis, active adversarial attacks.",
+            "Vizual və məxfi səviyyələr bu şəkildə ölçülüb; statistik səviyyə bu üsul və α üçün dissertasiyanın "
+            "nəticəsidir. İddia olunmur: açarın kriptoqrafik gücü, açarın bərpası hücumları, adaptiv steqanaliz, "
+            "aktiv düşmənçi hücumlar.",
+        ))
+
+    if methods:
+        heading(_tr(az, "Method comparison (measured on this photo)", "Üsulların müqayisəsi (bu şəkildə ölçülüb)"))
+        table(
+            [_tr(az, "Method", "Üsul"), "α", "PSNR (dB)", "SSIM", _tr(az, "Mean BER", "Orta BER"),
+             _tr(az, "Survived/16", "Sağ qaldı/16"), _tr(az, "Recommender", "Tövsiyə modeli")],
+            [
+                [r.method, f"{r.alpha:g}", f"{r.psnr:.2f}", f"{r.ssim:.4f}", f"{r.mean_attack_ber:.1%}",
+                 str(r.attacks_survived), "✓" if r.in_recommender else ""]
+                for r in methods
+            ],
+            [30, 14, 26, 26, 28, 28, 28],
+        )
+        paragraph(_tr(az, "DFT, DFT-DWT (4.2.4) and the autoencoder (2.3) were studied in separate experiments "
+                          "of the dissertation and are not part of the site's code.",
+                      "DFT, DFT-DWT (4.2.4) və avtokodlayıcı (2.3) dissertasiyanın ayrıca eksperimentlərində "
+                      "öyrənilib və saytın kodunda yoxdur."))
 
     heading(_tr(az, "Reproduce this result", "Bu nəticəni təkrarlamaq"))
     paragraph(

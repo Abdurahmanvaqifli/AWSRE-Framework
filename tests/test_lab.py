@@ -188,6 +188,35 @@ def test_priority_picks_and_explanation():
     assert facts.n_candidates == 4 and facts.ranks["robustness"] == 1
 
 
+def test_privacy_report(embedded):
+    from core.privacy import TABLE_4_7_1, privacy_report
+
+    report = privacy_report(embedded)                 # DCT, alpha 15
+    assert report.right_original_ber < 0.05
+    assert report.detection_error_pct == TABLE_4_7_1["DCT"][15][0] == 7.7
+    svd = privacy_report(embed_luma(embedded.protected_rgb, default_mark(), "DCT-SVD", 15.0))
+    assert svd.wrong_original_ber > 0.3               # needs the real original (Table 4.7.2)
+
+
+def test_method_comparison_and_export(photo, embedded):
+    from core.methods_compare import ALL_METHODS, compare_methods
+    from core.privacy import privacy_report
+    from core.report import results_csv
+    from core.protect import StrategyMeasurement
+
+    rows = compare_methods(photo, default_mark(), [15.0])
+    assert {r.method for r in rows} <= set(ALL_METHODS) and len(rows) >= 3
+    assert all(r.in_recommender == (r.method in ("DCT", "DWT", "DCT-SVD")) for r in rows)
+    assert all(0 <= r.attacks_survived <= 16 and r.psnr > 20 for r in rows)
+
+    measured = measure_strategy(photo, default_mark(), "DCT", 15.0)
+    row = StrategyMeasurement(method="DCT", alpha=15.0, is_awsre=True, predicted_psnr=40.0,
+                              predicted_ssim=0.98, predicted_mse=6.0, predicted_ber=0.1,
+                              predicted_correlation=float("nan"), **measured)
+    data = results_csv("S", "now", "p.png", {}, row, 45.0, None, rows, privacy_report(embedded)).decode("utf-8-sig")
+    assert "method_compare" in data and "wrong_original_ber" in data
+
+
 def test_domain_priority_mode(photo):
     from core.domain_priority import DOMAIN_ALPHAS, DOMAIN_CONTEXTS, DOMAIN_CONTEXTS_BY_KEY, choose_alpha, measure_alphas
 

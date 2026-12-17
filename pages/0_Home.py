@@ -61,6 +61,8 @@ from core.lab import (
     wpsnr,
 )
 from core.domain_priority import DOMAIN_CONTEXTS, DOMAIN_CONTEXTS_BY_KEY, DOMAIN_METHOD, choose_alpha, measure_alphas
+from core.methods_compare import ALL_METHODS, compare_methods
+from core.privacy import TABLE_4_7_3, privacy_report
 from core.priorities import explain_choice, priority_picks
 from core.protect import measure_strategy
 from core.provenance import make_record, png_with_record, read_record
@@ -948,6 +950,180 @@ def show_choice_explanation(result, weights) -> None:
 
 
 # ============================================================
+# PRIVACY (three levels) AND METHOD COMPARISON -- both measured
+# ============================================================
+
+def show_privacy(index: int, entry, embedded) -> None:
+    if entry.get("privacy") is None or getattr(entry["privacy"], "method", None) != embedded.method:
+        update_entry(index, privacy=privacy_report(embedded))
+        entry = st.session_state["home_protect_batch"]["entries"][index]
+    report = entry["privacy"]
+    secret = TABLE_4_7_3.get(report.method.upper())
+    visual, statistical, keyed = st.columns(3)
+    with visual:
+        st.markdown(t("**1. Visual invisibility**", "**1. Vizual görünməzlik**"))
+        st.metric("PSNR", f"{report.psnr:.1f} dB")
+        st.metric("WPSNR", f"{report.wpsnr:.1f} dB")
+        st.metric("SSIM", f"{report.ssim:.4f}")
+        st.caption(t("Measured on this photo.", "Bu şəkildə ölçülüb."))
+    with statistical:
+        st.markdown(t("**2. Statistical undetectability**", "**2. Statistik aşkarlanmazlıq**"))
+        if report.detection_error_pct is not None:
+            st.metric(
+                t("Detection error P_E", "Aşkarlanma xətası P_E"), f"{report.detection_error_pct:.1f}%",
+                help=t("Share of wrong decisions of a steganalyser telling marked from clean images; "
+                       "50% = cannot tell them apart.",
+                       "Nişanlı və təmiz təsvirləri ayıran steqanalizatorun səhv qərarlarının payı; "
+                       "50% = ayırd edə bilmir."),
+            )
+            st.metric("AUC", f"{report.detection_auc:.3f}")
+            st.caption(t(
+                "Dissertation, Table 4.7.1, for {m} α = {a:g}: SPAM-type features, 800 clean and 800 marked "
+                "images. Not measured on this photo (one photo is not enough). No method-α pair reaches chance "
+                "level (50%).",
+                "Dissertasiya, Cədvəl 4.7.1, {m} α = {a:g} üçün: SPAM tipli əlamətlər, 800 təmiz və 800 nişanlı "
+                "təsvir. Bu şəkildə ölçülmür (bir şəkil kifayət deyil). Heç bir üsul-α cütü təsadüf səviyyəsinə "
+                "(50%) çatmır.",
+            ).format(m=report.method, a=report.alpha))
+        else:
+            st.caption(t(
+                "{m} α = {a:g} was not in the dissertation's steganalysis test (Table 4.7.1 covers α = 10–30).",
+                "{m} α = {a:g} dissertasiyanın steqanaliz sınağında olmayıb (Cədvəl 4.7.1 α = 10–30-u əhatə edir).",
+            ).format(m=report.method, a=report.alpha))
+    with keyed:
+        st.markdown(t("**3. Protection by secret information**", "**3. Məxfi məlumata görə qorunma**"))
+        st.metric(t("BER, right original", "BER, doğru orijinal"), f"{report.right_original_ber:.1%}")
+        st.metric(t("BER, wrong original", "BER, yanlış orijinal"), f"{report.wrong_original_ber:.1%}",
+                  help=t("Extraction with another photo of the same size given as the original, as in 4.7.2. "
+                         "~50% = the mark cannot be read without the real original.",
+                         "4.7.2-dəki kimi, orijinal yerinə eyni ölçülü başqa şəkil verilərək çıxarma. "
+                         "~50% = nişan əsl orijinal olmadan oxunmur."))
+        if secret:
+            st.caption(t(
+                "Measured on this photo. Table 4.7.3 for {m}: secret needed = {s}; {p}.",
+                "Bu şəkildə ölçülüb. {m} üçün Cədvəl 4.7.3: lazım olan məxfi məlumat = {s}; {p}.",
+            ).format(m=report.method, s=t(secret[0], secret[1]), p=t(secret[2], secret[3])))
+        if report.method.upper() == "DCT-QIM":
+            st.caption(t("DCT-QIM is blind: the original is not used, the key is the secret (wrong key: BER 0.500, Table 4.7.2).",
+                         "DCT-QIM kor üsuldur: orijinal istifadə olunmur, məxfi olan açardır (yanlış açar: BER 0,500, Cədvəl 4.7.2)."))
+    st.warning(t(
+        "Not claimed (dissertation 4.7): cryptographic strength of a key, key-recovery attacks, adaptive "
+        "steganalysis or active adversarial attacks. AWSRE's decision has no privacy criterion: the DCT α = 15 it "
+        "often picks is the easiest to detect (P_E 7.7%). The site's own bit scrambling uses a key that is in the "
+        "public code, so it adds no secrecy.",
+        "İddia olunmur (dissertasiya 4.7): açarın kriptoqrafik gücü, açarın bərpası hücumları, adaptiv "
+        "steqanaliz və ya aktiv düşmənçi hücumlar. AWSRE-nin qərar funksiyasında gizlilik meyarı yoxdur: onun "
+        "tez-tez seçdiyi DCT α = 15 ən asan aşkarlanandır (P_E 7,7%). Saytın öz bit qarışdırması açıq koddakı "
+        "açardan istifadə edir, ona görə məxfilik əlavə etmir.",
+    ))
+
+
+def show_method_comparison(index: int, entry) -> None:
+    st.caption(t(
+        "Every method in the code, embedded and attacked for real on this photo with the same mark, "
+        "key, α values, 16 training attacks and seed. Measured, not predicted. Only {r} are in "
+        "AWSRE's recommender; {o} are measured for comparison. {n} were studied in separate experiments "
+        "of the dissertation and are not part of this site's code.",
+        "Koddakı bütün üsullar bu şəkil üzərində eyni nişan, açar, α dəyərləri, 16 təlim hücumu və "
+        "toxumla həqiqətən yeridilir və hücuma məruz qalır. Ölçülür, proqnozlaşdırılmır. AWSRE-nin "
+        "tövsiyə modelində yalnız {r} var; {o} müqayisə üçün ölçülür. {n} dissertasiyanın ayrıca "
+        "eksperimentlərində öyrənilib və bu saytın kodunda yoxdur.",
+    ).format(
+        r=", ".join(TRAINED_METHODS),
+        o=", ".join(m for m in ALL_METHODS if m not in TRAINED_METHODS),
+        n=t("DFT and DFT-DWT (4.2.4), the autoencoder (2.3)", "DFT və DFT-DWT (4.2.4), avtokodlayıcı (2.3)"),
+    ))
+    alpha_column, button_column = st.columns([2, 1])
+    with alpha_column:
+        alphas = st.multiselect(
+            t("α values", "α dəyərləri"),
+            TRAINED_ALPHAS,
+            default=[entry["result"].alpha] if entry["result"].alpha in TRAINED_ALPHAS else [15.0],
+            format_func=lambda a: f"{a:g}",
+            key=f"home_methods_alphas_{index}",
+            help=t("All five take about 30 s.", "Beşi birlikdə təxminən 30 s çəkir."),
+        )
+    with button_column:
+        st.write("")
+        clicked = st.button(t("Measure all methods", "Bütün üsulları ölç"), use_container_width=True,
+                            disabled=not alphas, key=f"home_methods_run_{index}")
+    if clicked:
+        bar = st.progress(0.0, text=t("Embedding and attacking...", "Yeridilir və hücum edilir..."))
+        rows = compare_methods(entry["original"], entry["mark"], sorted(alphas), progress=bar.progress,
+                               found_threshold=FOUND_BER_THRESHOLD)
+        bar.empty()
+        update_entry(index, methods=rows)
+        entry = st.session_state["home_protect_batch"]["entries"][index]
+
+    rows = entry.get("methods")
+    if not rows:
+        return
+    chosen = (entry["result"].method, entry["result"].alpha)
+    frame = pd.DataFrame([
+        {
+            "method": r.method, "alpha": r.alpha, "alpha_text": f"{r.alpha:g}",
+            "strategy": f"{r.method}, α = {r.alpha:g}",
+            "group": t("in AWSRE's recommender", "AWSRE tövsiyə modelində") if r.in_recommender
+            else t("measured for comparison only", "yalnız müqayisə üçün ölçülüb"),
+            "psnr": r.psnr, "wpsnr": r.wpsnr, "ssim": r.ssim, "ber": r.mean_attack_ber,
+            "survived": r.attacks_survived, "seconds": r.embed_seconds,
+            "chosen": (r.method, r.alpha) == chosen,
+            "in_recommender": r.in_recommender,
+        }
+        for r in rows
+    ])
+    base = alt.Chart(frame).encode(
+        x=alt.X("psnr:Q", title=t("Measured PSNR, dB (→ more invisible)", "Ölçülən PSNR, dB (→ daha görünməz)"),
+                scale=alt.Scale(zero=False)),
+        y=alt.Y("ber:Q", title=t("Measured mean BER, 16 attacks (↑ more robust)", "Ölçülən orta BER, 16 hücum (↑ daha dayanıqlı)"),
+                axis=alt.Axis(format="%"), scale=alt.Scale(zero=False, reverse=True)),
+        tooltip=[
+            alt.Tooltip("strategy:N", title=t("Strategy", "Strategiya")),
+            alt.Tooltip("psnr:Q", title="PSNR (dB)", format=".2f"),
+            alt.Tooltip("ber:Q", title="BER", format=".1%"),
+            alt.Tooltip("survived:Q", title=t("Attacks survived (of 16)", "Sağ qaldığı hücum (16-dan)")),
+            alt.Tooltip("seconds:Q", title=t("Embed time (s)", "Yeridilmə vaxtı (s)"), format=".3f"),
+        ],
+    )
+    points = base.mark_point(size=120, filled=True).encode(
+        color=alt.Color("method:N", title=t("Method", "Üsul"), sort=ALL_METHODS,
+                        scale=alt.Scale(domain=ALL_METHODS,
+                                        range=[TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72", "#3B7DD8"])),
+        shape=alt.Shape("group:N", title=None),
+    )
+    labels = base.mark_text(dy=-11, fontSize=10, color="#13201F").encode(text="alpha_text:N")
+    ring = alt.Chart(frame[frame["chosen"]]).mark_point(size=520, stroke="#13201F", strokeWidth=2.5).encode(
+        x="psnr:Q", y="ber:Q")
+    st.altair_chart((points + labels + ring).properties(height=340), use_container_width=True)
+    st.caption(t(
+        "Each point is one strategy (number = α), measured on this photo. Right and up is better. "
+        "The ring is AWSRE's choice. α is each method's own strength scale, so equal α does not mean "
+        "equal distortion.",
+        "Hər nöqtə bir strategiyadır (rəqəm = α), bu şəkil üzərində ölçülüb. Sağa və yuxarı daha "
+        "yaxşıdır. Halqa AWSRE-nin seçimidir. α hər üsulun öz güc şkalasıdır, ona görə eyni α eyni "
+        "təhrif demək deyil.",
+    ))
+    st.dataframe(
+        [
+            {
+                t("Method", "Üsul"): ("🏆 " if r["chosen"] else "") + r["method"],
+                "α": r["alpha_text"],
+                "PSNR (dB)": f"{r['psnr']:.2f}",
+                "WPSNR (dB)": f"{r['wpsnr']:.2f}",
+                "SSIM": f"{r['ssim']:.4f}",
+                t("Mean BER", "Orta BER"): f"{r['ber']:.1%}",
+                t("Survived (of 16)", "Sağ qaldı (16-dan)"): r["survived"],
+                t("Embed time (s)", "Yeridilmə (s)"): f"{r['seconds']:.3f}",
+                t("In recommender", "Tövsiyə modelində"): "✓" if r["in_recommender"] else "",
+            }
+            for r in frame.to_dict("records")
+        ],
+        hide_index=True,
+        use_container_width=True,
+    )
+
+
+# ============================================================
 # VISUAL CHECK, ATTACK LAB, EXPORT AND REPRODUCIBILITY
 # ============================================================
 
@@ -1192,7 +1368,7 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
             t("Results (CSV)", "Nəticələr (CSV)"),
             data=results_csv(
                 entry["session_id"], entry["created_local"], entry["name"], fingerprint,
-                awsre_row, wpsnr_value, entry.get("sweep"),
+                awsre_row, wpsnr_value, entry.get("sweep"), entry.get("methods"), entry.get("privacy"),
             ),
             file_name=f"{entry['session_id']}.csv",
             mime="text/csv",
@@ -1218,6 +1394,8 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
                     difference_gain=gain,
                     attack_label=attack_label,
                     sweep=entry.get("sweep"),
+                    methods=entry.get("methods"),
+                    privacy=entry.get("privacy"),
                     domain=entry.get("domain"),
                     awsre_winner=(entry["result"].recommendation.winner["method"],
                                   entry["result"].recommendation.winner["alpha"]),
@@ -1345,6 +1523,9 @@ def show_photo_details(index: int, entry, weights) -> None:
     show_record_written(entry["record"])
     show_metrics(awsre_row, entry["wpsnr"])
     show_extraction(awsre_row, entry["mark"])
+    st.markdown(t("#### Hiding: three levels, measured", "#### Gizlilik: üç səviyyə, ölçülüb"))
+    show_privacy(index, entry, embedded)
+    entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
     st.subheader(t("5 · Attacks", "5 · Hücumlar"))
@@ -1355,7 +1536,12 @@ def show_photo_details(index: int, entry, weights) -> None:
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("6 · Export and reproduce", "6 · İxrac və təkrarlama"))
+    st.subheader(t("6 · Method comparison", "6 · Üsulların müqayisəsi"))
+    show_method_comparison(index, entry)
+    entry = st.session_state["home_protect_batch"]["entries"][index]
+
+    st.divider()
+    st.subheader(t("7 · Export and reproduce", "7 · İxrac və təkrarlama"))
     show_export(index, entry, embedded, entry["wpsnr"])
 
 
