@@ -154,6 +154,11 @@ KEY_RESULTS = (
      "Domen-prioritetli α universal sabit α = 15-ə qarşı (1-ci / 2-ci protokol, hər biri 2000 bölgü)",
      "+3.39% / +2.23% (100% of splits positive)", "+3,39% / +2,23% (bölgülərin 100%-i müsbət)",
      "Cədvəl 4.5.6"),
+    ("Dynamic α update by attack regime vs static α (mean loss from the ideal choice)",
+     "Hücum rejiminə görə dinamik α statik α-ya qarşı (ideal seçimdən orta itki)",
+     "protocol 1: −27.7% · protocol 2, 5 standard attacks: +4.2% (no gain) · protocol 2, 8 strong attacks: −8.5%",
+     "1-ci protokol: −27,7% · 2-ci protokol, 5 standart hücum: +4,2% (fayda yoxdur) · 2-ci protokol, 8 güclü hücum: −8,5%",
+     "Cədvəl 4.5.7"),
     ("AWSRE data", "AWSRE verilənləri",
      "800 host images (400 MS-COCO + 400 Oxford-IIIT Pet), 3 methods × 5 α, 17 conditions: 408,000 observations",
      "800 daşıyıcı (400 MS-COCO + 400 Oxford-IIIT Pet), 3 metod × 5 α, 17 şərait: 408 000 müşahidə",
@@ -321,6 +326,9 @@ def show_limitations_and_future_work() -> None:
             "(96.74% vs 96.52%, p = 0.33).\n"
             "- **Embedding time is predicted poorly** (R² 0.42), so the speed priority rests on a weak "
             "prediction.\n"
+            "- **The dynamic α update helps only when the best α differs between attack regimes** (Table 4.5.7): "
+            "−8.5% loss with 8 strong attacks, none with the 5 standard attacks of protocol 2. On the Protect page "
+            "it runs on one photo, with μ and σ from that same photo, so it is a demonstration, not a validation.\n"
             "- **The methods AWSRE chooses from need the original photo to verify** (non-blind; DCT-QIM is "
             "the exception). Without registration, rotation and cropping destroy the mark; at a false-alarm "
             "rate of 10⁻⁶, 74.7% of attack conditions are detected (Appendix F).\n"
@@ -340,6 +348,10 @@ def show_limitations_and_future_work() -> None:
             "p = 0,33).\n"
             "- **Yeridilmə vaxtı zəif proqnozlaşdırılır** (R² 0,42), ona görə sürət prioriteti zəif "
             "proqnoza əsaslanır.\n"
+            "- **Dinamik α yeniləməsi yalnız ən yaxşı α hücum rejimləri arasında fərqləndikdə fayda verir** "
+            "(Cədvəl 4.5.7): 8 güclü hücumda itki −8,5%, 2-ci protokolun 5 standart hücumunda fayda yoxdur. "
+            "\"Qoru\" səhifəsində o bir şəkil üzərində, μ və σ elə həmin şəkildən götürülməklə işləyir, ona görə "
+            "bu, validasiya deyil, nümayişdir.\n"
             "- **AWSRE-nin seçdiyi üsullar yoxlama üçün orijinal şəkil tələb edir** (kor olmayan; DCT-QIM "
             "istisnadır). Qeydiyyat olmadan fırlatma və kəsmə nişanı məhv edir; 10⁻⁶ yalançı həyəcan "
             "ehtimalında hücum şəraitlərinin 74,7%-i aşkarlanır (Əlavə F).\n"
@@ -357,14 +369,12 @@ def show_limitations_and_future_work() -> None:
     st.markdown(
         t(
             "- **Validation on other image types** (medical, satellite, video) and against adaptive attackers.\n"
-            "- **Dynamic α update by attack regime** (tested in section 4.5 of the dissertation, not on this site).\n"
             "- **A stronger BER and time model**, so that adding embedding methods actually improves the choice.\n"
             "- **Robust blind watermarking:** a mark that is verified without the original and survives JPEG, "
             "cropping, downscaling, rotation and camera capture.\n"
             "- **A unique watermark per user (traceability):** once such a blind mark works, give every "
             "recipient their own ID and keep a register.",
             "- **Başqa şəkil növlərində validasiya** (tibbi, peyk, video) və adaptiv hücumçuya qarşı yoxlama.\n"
-            "- **Hücum rejiminə görə α-nın dinamik yenilənməsi** (dissertasiyanın 4.5-ində sınanıb, bu saytda yoxdur).\n"
             "- **Daha güclü BER və vaxt modeli**, ki yeni üsullar əlavə etmək seçimi həqiqətən yaxşılaşdırsın.\n"
             "- **Dayanıqlı kor su nişanı:** orijinalsız yoxlanılan və JPEG, kəsmə, kiçiltmə, fırlatma və "
             "kamera ilə çəkilişə dözən nişan.\n"

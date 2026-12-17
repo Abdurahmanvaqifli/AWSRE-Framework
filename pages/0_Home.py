@@ -61,6 +61,18 @@ from core.lab import (
     wpsnr,
 )
 from core.domain_priority import DOMAIN_CONTEXTS, DOMAIN_CONTEXTS_BY_KEY, DOMAIN_METHOD, choose_alpha, measure_alphas
+from core.dynamic_alpha import (
+    FIXED_ALPHA,
+    GRAPH_4_5_7,
+    POOL,
+    REGIMES,
+    REGIMES_BY_KEY,
+    STEPS_PER_REGIME,
+    TABLE_4_5_7,
+    choose_dynamic,
+    measure_pool,
+    simulate,
+)
 from core.methods_compare import ALL_METHODS, compare_methods
 from core.privacy import TABLE_4_7_3, privacy_report
 from core.priorities import explain_choice, priority_picks
@@ -735,8 +747,18 @@ def context_name(key: str) -> str:
     return t(context.name_en, context.name_az) + t(" → domain priority (1st novelty)", " → domen-prioritetli (1-ci elmi yenilik)")
 
 
+STANDARD_REGIME = "standard"
+
+
+def regime_name(key: str) -> str:
+    if key == STANDARD_REGIME:
+        return t("Not known: 5 standard attacks, static α* (3.2.4)", "Məlum deyil: 5 standart hücum, statik α* (3.2.4)")
+    regime = REGIMES_BY_KEY[key]
+    return t(regime.name_en, regime.name_az) + t(": dynamic α (3.2.6)", ": dinamik α (3.2.6)")
+
+
 def priority_panel():
-    """Returns (context key, AWSRE priority weights or None)."""
+    """Returns (context key, AWSRE priority weights or None, attack regime key)."""
     st.subheader(t("2 · Priorities", "2 · Prioritetlər"))
     st.caption(t(
         "As in the dissertation (3.4): if the application domain is known, its priorities choose α "
@@ -767,7 +789,21 @@ def priority_panel():
             "{{5, 10, 15, 20, 25, 30, 40, 50}} α-larının hər biri ilə Block-SVD üsulu ilə yeridilir, hücuma məruz "
             "qalır (JPEG 70, küy σ 2/3/5, bulanıqlıq 7×7) və α* = argmax U_c(α) istifadə olunur (3.2.3–3.2.4).",
         ).format(why=t(context.reason_en, context.reason_az)))
-        return context_key, None
+        regime_key = st.selectbox(
+            t("Expected attack regime", "Gözlənilən hücum rejimi"),
+            [STANDARD_REGIME] + [r.key for r in REGIMES],
+            format_func=regime_name,
+            key="home_attack_regime",
+            help=t(
+                "Dissertation 3.2.6: if the expected attacks are known (attack profile λ over 8 strong attacks), "
+                "α_dyn(λ) = argmax Σ λ_j·u_j(α) is used instead of the static α*. The photo is then also attacked "
+                "with the 8 attacks at every α.",
+                "Dissertasiya 3.2.6: gözlənilən hücumlar məlumdursa (8 güclü hücum üzrə λ profili), statik α* "
+                "əvəzinə α_dyn(λ) = argmax Σ λ_j·u_j(α) istifadə olunur. Bunun üçün şəkil hər α-da 8 hücumla da "
+                "yoxlanılır.",
+            ),
+        )
+        return context_key, None, regime_key
 
     expert = st.toggle(
         t("Expert mode: set an AWSRE priority", "Geniş rejim: AWSRE prioriteti ver"),
@@ -784,7 +820,7 @@ def priority_panel():
             "No priority: Pareto front, then the strategy closest to the utopia point (eq. 3.3.3).",
             "Prioritet yoxdur: Pareto cəbhəsi, sonra utopiya nöqtəsinə ən yaxın strategiya (3.3.3).",
         ))
-        return context_key, None
+        return context_key, None, STANDARD_REGIME
     columns = st.columns(3)
     values = []
     for column, objective in zip(columns, OBJECTIVE_LABELS):
@@ -801,7 +837,7 @@ def priority_panel():
         "Cəmi 1 olacaq şəkildə miqyaslandıqdan sonra w = ({w}). AWSRE namizəd strategiyalar arasından "
         "argmin Σ w_k·ṽ_k(s) seçir (3.3.4); bütün w_k > 0 olduqda seçim həmişə Pareto-optimaldır.",
     ).format(w="; ".join(f"{w:.2f}" for w in weights)))
-    return context_key, weights
+    return context_key, weights, STANDARD_REGIME
 
 
 def show_domain_choice(domain) -> None:
@@ -850,6 +886,208 @@ def show_domain_choice(domain) -> None:
         "meyarı kimi, 3.2.1–3.2.2). Dissertasiyada normallaşdırma hər kontekstin 50 təsviri üzrə aparılır və "
         "seçilmiş α iki protokolda universal sabit α-dan 2,2–3,4% yaxşı olub; burada isə bu bir şəkil üzrədir.",
     ))
+
+
+def _pct_change(new: float, old: float) -> str:
+    if old <= 0:
+        return "—"
+    text = f"{100 * (new - old) / old:+.1f}%".replace("-", "−")
+    return t(text, text.replace(".", ","))
+
+
+def show_dynamic_alpha(index: int, entry) -> None:
+    """Dissertation 3.2.6 / 4.5.6 on this photo: per-attack α, α_dyn(λ) per
+    regime and the online update (eq. 3.2.7 + CUSUM). All measured."""
+    domain = entry["domain"]
+    st.markdown(t("#### Dynamic α by attack regime (3.2.6)", "#### Hücum rejiminə görə dinamik α (3.2.6)"))
+    st.caption(t(
+        "The static α* above is chosen for the 5 standard attacks. If the attacks change over time, the best α "
+        "can change too. Here the photo is embedded with Block-SVD at every α and attacked with the 8 strong "
+        "attacks of 4.5.6 ({pool}); for each attack j the utility u_j(α) = w_P·z_PSNR + w_S·z_SSIM + "
+        "(w_B + w_C)·(1 − z_BER,j) is computed with the domain's weights, and for an attack profile λ "
+        "α_dyn(λ) = argmax Σ λ_j·u_j(α) (eq. 3.2.6).",
+        "Yuxarıdakı statik α* 5 standart hücum üçün seçilir. Hücumlar zamanla dəyişərsə, ən yaxşı α da dəyişə "
+        "bilər. Burada şəkil hər α-da Block-SVD ilə yeridilir və 4.5.6-nın 8 güclü hücumu ilə yoxlanılır "
+        "({pool}); hər j hücumu üçün domenin çəkiləri ilə u_j(α) = w_P·z_PSNR + w_S·z_SSIM + "
+        "(w_B + w_C)·(1 − z_BER,j) faydalılığı hesablanır, λ hücum profili üçün isə "
+        "α_dyn(λ) = argmax Σ λ_j·u_j(α) (3.2.6).",
+    ).format(pool=", ".join(t(a.name_en, a.name_az) for a in POOL)))
+
+    dynamic = entry.get("dynamic")
+    if dynamic is None or dynamic.context.key != domain.context.key:
+        if not st.button(
+            t("Measure the 8 attacks at every α (about 5 s)", "8 hücumu hər α-da ölç (təxminən 5 s)"),
+            use_container_width=True, key=f"home_dynamic_run_{index}",
+        ):
+            return
+        bar = st.progress(0.0, text=t("Embedding and attacking...", "Yeridilir və hücum edilir..."))
+        measurement = measure_pool(entry["original"], entry["mark"], progress=bar.progress)
+        bar.empty()
+        dynamic = choose_dynamic(measurement, domain.context, None)
+        update_entry(index, dynamic=dynamic)
+
+    measurement = dynamic.measurement
+    alphas = list(measurement.alphas)
+    if dynamic.regime is not None:
+        st.success(t(
+            "Expected regime **{r}**: α_dyn = **{a:g}** was used for protection (static α* for the 5 standard "
+            "attacks: {s:g}; α_dyn for a uniform profile over the 8 attacks: {u:g}).",
+            "Gözlənilən rejim **{r}**: qoruma üçün α_dyn = **{a:g}** istifadə olundu (5 standart hücum üçün statik "
+            "α*: {s:g}; 8 hücum üzrə bərabər profil üçün α_dyn: {u:g}).",
+        ).format(r=t(dynamic.regime.name_en, dynamic.regime.name_az), a=dynamic.alpha, s=domain.alpha,
+                 u=dynamic.static_alpha))
+
+    # 1. Optimal alpha per attack (cf. Graph 4.5.7)
+    st.markdown(t("**1. Best α for each attack on this photo**", "**1. Bu şəkildə hər hücum üçün ən yaxşı α**"))
+    per_attack = [alphas[i] for i in dynamic.utility.argmax(axis=1)]
+    reference = GRAPH_4_5_7[domain.context.key]
+    st.dataframe(
+        [
+            {
+                t("Attack", "Hücum"): t(a.name_en, a.name_az),
+                t("BER at each α (5 → 50)", "Hər α-da BER (5 → 50)"): " · ".join(f"{b:.0%}" for b in measurement.ber[k]),
+                t("Best α, this photo", "Ən yaxşı α, bu şəkil"): f"{per_attack[k]:g}",
+                t("Best α, dissertation (200 images)", "Ən yaxşı α, dissertasiya (200 şəkil)"): f"{reference[k]:g}",
+            }
+            for k, a in enumerate(POOL)
+        ],
+        hide_index=True, use_container_width=True,
+    )
+    spread = max(per_attack) - min(per_attack)
+    st.caption(t(
+        "Dissertation column: Graph 4.5.7 (protocol 2, {c}). Here the best α differs between attacks by {d:g}; "
+        "the dynamic rule can only help when it differs (4.5.6).",
+        "Dissertasiya sütunu: Qrafik 4.5.7 (2-ci protokol, {c}). Burada ən yaxşı α hücumlar arasında {d:g} "
+        "qədər fərqlənir; dinamik qayda yalnız fərq olduqda fayda verə bilər (4.5.6).",
+    ).format(c=t(domain.context.name_en, domain.context.name_az).lower(), d=spread))
+
+    # 2. Known regime: alpha_dyn and expected loss
+    st.markdown(t("**2. α_dyn for the four attack regimes of 4.5.6**", "**2. 4.5.6-nın dörd hücum rejimi üçün α_dyn**"))
+    st.dataframe(
+        [
+            {
+                t("Regime", "Rejim"): t(r.regime.name_en, r.regime.name_az),
+                "λ": ", ".join(f"{p:.3f}" for p in r.regime.profile),
+                "α_dyn": f"{r.alpha_dyn:g}",
+                t("Loss: fixed α = 15", "İtki: sabit α = 15"): f"{r.loss_fixed:.4f}",
+                t("Loss: static α = {a:g}", "İtki: statik α = {a:g}").format(a=dynamic.static_alpha): f"{r.loss_static:.4f}",
+                t("Loss: α_dyn", "İtki: α_dyn"): f"{r.loss_dynamic:.4f}",
+            }
+            for r in dynamic.rows
+        ],
+        hide_index=True, use_container_width=True,
+    )
+    st.caption(t(
+        "Loss = Σ λ_j·(max_α u_j(α) − u_j(chosen α)): how much utility is lost against the best α for each attack "
+        "(lower is better). λ in pool order. Static = α_dyn of the uniform profile; fixed = the universal α = 15 "
+        "of 4.5.4. Here λ is assumed known.",
+        "İtki = Σ λ_j·(max_α u_j(α) − u_j(seçilmiş α)): hər hücum üçün ən yaxşı α-ya qarşı itirilən faydalılıq "
+        "(kiçik yaxşıdır). λ hovuzun sırası ilədir. Statik = bərabər profilin α_dyn-i; sabit = 4.5.4-ün universal "
+        "α = 15-i. Burada λ məlum sayılır.",
+    ))
+
+    # 3. Online update when the regime is not known
+    st.markdown(t("**3. Online update when the regime is unknown (eq. 3.2.7 + CUSUM)**",
+                  "**3. Rejim məlum olmadıqda onlayn yeniləmə (3.2.7 + CUSUM)**"))
+    st.caption(t(
+        "A stream of {n} attacks: {s} steps in each regime R1 → R2 → R3 → R4. After every attack the rule sees "
+        "only the BER b_t and updates λ: r_t,j ∝ λ_j·N(b_t; μ_j(α_t), σ), λ_t = 0.95·λ_t−1 + 0.05·r_t. A CUSUM "
+        "(κ = 0.5, h = 5) raises an alarm when the regime changes; the 'alarm only' rule re-estimates λ by EM on "
+        "the last 40 steps after an alarm. b_t and μ are this photo's measured BER; σ = 0.03 (the floor of the "
+        "dissertation's script), because one photo has no spread across images. {r} runs with different seeds.",
+        "{n} hücumluq axın: hər rejimdə {s} addım, R1 → R2 → R3 → R4. Hər hücumdan sonra qayda yalnız BER b_t-ni "
+        "görür və λ-nı yeniləyir: r_t,j ∝ λ_j·N(b_t; μ_j(α_t), σ), λ_t = 0,95·λ_t−1 + 0,05·r_t. Rejim dəyişəndə "
+        "CUSUM (κ = 0,5, h = 5) siqnal verir; \"yalnız anomaliyada\" qaydası siqnaldan sonra λ-nı son 40 addım üzrə "
+        "EM ilə yenidən qiymətləndirir. b_t və μ bu şəklin ölçülmüş BER-idir; σ = 0,03 (dissertasiya skriptinin "
+        "alt həddi), çünki bir şəkildə şəkillər arası səpələnmə yoxdur. Fərqli toxumlarla {r} icra.",
+    ).format(n=STEPS_PER_REGIME * len(REGIMES), s=STEPS_PER_REGIME, r=60))
+    if dynamic.simulation is None:
+        if st.button(t("Run the simulation (about 10 s)", "Simulyasiyanı işə sal (təxminən 10 s)"),
+                     use_container_width=True, key=f"home_dynamic_sim_{index}"):
+            with st.spinner(t("Simulating...", "Simulyasiya olunur...")):
+                dynamic.simulation = simulate(measurement, dynamic.utility, runs=60)
+            update_entry(index, dynamic=dynamic)
+    simulation = dynamic.simulation
+    if simulation is not None:
+        names = {
+            "fixed": t("Fixed α = 15", "Sabit α = 15"),
+            "static": t("Static α = {a:g}", "Statik α = {a:g}").format(a=dynamic.static_alpha),
+            "continuous": t("Dynamic (continuous)", "Dinamik (davamlı)"),
+            "alarm": t("Dynamic (alarm only)", "Dinamik (yalnız anomaliyada)"),
+        }
+        table = []
+        for rule, label in names.items():
+            row = {t("Rule", "Qayda"): label}
+            for position, regime in enumerate(REGIMES):
+                row[t(regime.name_en, regime.name_az)] = f"{simulation.losses[rule][position]:.4f}"
+            row[t("Overall", "Ümumi")] = f"{simulation.overall[rule]:.4f}"
+            table.append(row)
+        st.dataframe(table, hide_index=True, use_container_width=True)
+        continuous, static = simulation.overall["continuous"], simulation.overall["static"]
+        st.markdown(t(
+            "On this photo the continuous update changes the loss against the static rule by **{d}** "
+            "(dissertation, protocol 2 with 8 strong attacks: −8.5%; with the 5 standard attacks: +4.2%).",
+            "Bu şəkildə davamlı yeniləmə itkini statik qaydaya nisbətən **{d}** dəyişir (dissertasiya, 2-ci "
+            "protokol, 8 güclü hücum: −8,5%; 5 standart hücum: +4,2%).",
+        ).format(d=_pct_change(continuous, static)))
+
+        steps = np.arange(len(simulation.alpha_trace))
+        trace = pd.DataFrame({"step": steps, "alpha": simulation.alpha_trace,
+                              "regime": [REGIMES[s // STEPS_PER_REGIME].key for s in steps]})
+        line = alt.Chart(trace).mark_line(interpolate="step-after", color=TEAL).encode(
+            x=alt.X("step:Q", title=t("Step (attack)", "Addım (hücum)")),
+            y=alt.Y("alpha:Q", title="α_t", scale=alt.Scale(domain=[0, max(alphas)])),
+            tooltip=["step", "regime", alt.Tooltip("alpha:Q", title="α")],
+        )
+        borders = alt.Chart(pd.DataFrame({"step": [STEPS_PER_REGIME * i for i in range(1, len(REGIMES))]})).mark_rule(
+            strokeDash=[4, 4], color="#888").encode(x="step:Q")
+        st.altair_chart((line + borders).properties(height=200), use_container_width=True)
+        st.caption(t(
+            "α chosen by the continuous rule in the first run; dashed lines: regime changes R1 → R2 → R3 → R4.",
+            "Birinci icrada davamlı qaydanın seçdiyi α; qırıq xətlər: rejim dəyişmələri R1 → R2 → R3 → R4.",
+        ))
+        detection = []
+        for regime in REGIMES[1:]:
+            delay = simulation.detection_delay[regime.key]
+            detection.append({
+                t("Regime change to", "Keçid"): t(regime.name_en, regime.name_az),
+                t("Mean detection delay (steps)", "Orta aşkarlama gecikməsi (addım)"):
+                    "—" if np.isnan(delay) else f"{delay:.1f}",
+                t("Runs without an alarm", "Siqnalsız icralar"): f"{simulation.missed[regime.key]} / {simulation.runs}",
+            })
+        st.dataframe(detection, hide_index=True, use_container_width=True)
+        st.caption(t(
+            "False alarms during R1: {f:.2f} per 200 steps (dissertation, strong pool: 0.77).",
+            "R1 zamanı yalançı siqnal: 200 addımda {f:.2f} (dissertasiya, güclü hovuz: 0,77).",
+        ).format(f=simulation.false_alarms_r1))
+
+    with st.expander(t("Dissertation: Table 4.5.7 (200 images, 60 runs)", "Dissertasiya: Cədvəl 4.5.7 (200 şəkil, 60 icra)")):
+        st.dataframe(
+            [
+                {
+                    t("Setting", "Qurulma"): t(en, az),
+                    t("Fixed α", "Sabit α"): f"{fixed:.4f}",
+                    t("Static adaptive", "Statik adaptiv"): f"{static_value:.4f}",
+                    t("Dynamic (continuous)", "Dinamik (davamlı)"): f"{cont:.4f}",
+                    t("Dynamic (alarm only)", "Dinamik (anomaliyada)"): f"{alarm:.4f}",
+                    t("Continuous vs static", "Davamlı və statik"): change + "%",
+                }
+                for en, az, fixed, static_value, cont, alarm, change in TABLE_4_5_7
+            ],
+            hide_index=True, use_container_width=True,
+        )
+        st.caption(t(
+            "Mean loss from the ideal choice (lower is better). The dynamic update helps only when the best α "
+            "differs between attack regimes: −27.7% in protocol 1, none with the soft attacks of protocol 2, "
+            "−8.5% with the strong pool. In the dissertation μ and σ come from training images and the loss "
+            "is measured on other test images; on this page both come from your photo, so the result is "
+            "optimistic about how well λ is recognised.",
+            "İdeal seçimdən orta itki (kiçik yaxşıdır). Dinamik yeniləmə yalnız ən yaxşı α hücum rejimləri "
+            "arasında fərqləndikdə fayda verir: 1-ci protokolda −27,7%, 2-ci protokolun yumşaq hücumlarında "
+            "fayda yoxdur, güclü hovuzda −8,5%. Dissertasiyada μ və σ təlim şəkillərindən götürülür, itki isə "
+            "başqa sınaq şəkillərində ölçülür; bu səhifədə hər ikisi sizin şəkildəndir, ona görə λ-nın tanınması "
+            "baxımından nəticə optimistdir.",
+        ))
 
 
 def show_pareto_chart(result) -> None:
@@ -1437,6 +1675,7 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
                     methods=entry.get("methods"),
                     privacy=entry.get("privacy"),
                     domain=entry.get("domain"),
+                    dynamic=entry.get("dynamic"),
                     awsre_winner=(entry["result"].recommendation.winner["method"],
                                   entry["result"].recommendation.winner["alpha"]),
                     found_threshold=FOUND_BER_THRESHOLD,
@@ -1521,6 +1760,10 @@ def show_photo_details(index: int, entry, weights) -> None:
             "Protected with {m}, α = {a:g} ({how}). The difference is invisible to the eye.",
             "{m}, α = {a:g} ilə qorundu ({how}). Fərq gözlə görünmür.",
         ).format(m=result.method, a=result.alpha, how=(
+            t("dynamic α for {c}, {r}", "{c} üçün dinamik α, {r}").format(
+                c=t(entry["domain"].context.name_en, entry["domain"].context.name_az).lower(),
+                r=t(entry["dynamic"].regime.name_en, entry["dynamic"].regime.name_az))
+            if entry.get("dynamic") is not None and entry["dynamic"].regime is not None else
             t("domain-priority choice for {c}", "{c} üçün domen-prioritetli seçim").format(
                 c=t(entry["domain"].context.name_en, entry["domain"].context.name_az).lower())
             if entry.get("domain") is not None else t("AWSRE's choice", "AWSRE-nin seçimi")))
@@ -1546,6 +1789,8 @@ def show_photo_details(index: int, entry, weights) -> None:
     st.subheader(t("3 · Recommendation: why this strategy?", "3 · Tövsiyə: niyə bu strategiya?"))
     if entry.get("domain") is not None:
         show_domain_choice(entry["domain"])
+        show_dynamic_alpha(index, entry)
+        entry = st.session_state["home_protect_batch"]["entries"][index]
         st.markdown(t(
             "**For comparison: what AWSRE would choose without a domain label** (predicted, nothing embedded):",
             "**Müqayisə üçün: tətbiq etiketi olmadan AWSRE nə seçərdi** (proqnoz, heç nə yeridilməyib):",
@@ -1694,8 +1939,8 @@ with protect_tab:
     )
     protect_mark, _ = custom_mark_input("home_protect_logo")
 
-    context_key, weights = priority_panel()
-    decision_key = (context_key, weights)
+    context_key, weights, regime_key = priority_panel()
+    decision_key = (context_key, weights, regime_key)
     previous = st.session_state.get("home_protect_batch")
     # Live update: once photos are protected, changing the domain or a
     # priority re-runs the choice (and the embedding) for the same photos.
@@ -1721,13 +1966,18 @@ with protect_tab:
                 progress.progress((position + 1) / len(photo_inputs))
                 continue
             try:
-                domain = None
+                domain = dynamic = None
+                chosen_alpha = None
                 if context_key != UNKNOWN_CONTEXT and min(photo.shape[:2]) >= MIN_SIDE:
                     rows = measure_alphas(photo, protect_mark)
                     domain = choose_alpha(rows, DOMAIN_CONTEXTS_BY_KEY[context_key])
+                    chosen_alpha = domain.alpha
+                    if regime_key != STANDARD_REGIME:
+                        dynamic = choose_dynamic(measure_pool(photo, protect_mark), domain.context, regime_key)
+                        chosen_alpha = dynamic.alpha
                 result = protect(
                     photo, protect_mark, clean_model, strategy_model, weights=weights,
-                    fixed_strategy=None if domain is None else (domain.method, domain.alpha),
+                    fixed_strategy=None if domain is None else (domain.method, chosen_alpha),
                 )
             except ValueError:
                 skipped.append(photo_name)
@@ -1735,9 +1985,13 @@ with protect_tab:
                 fingerprint = run_fingerprint(photo, protect_mark, result.method, result.alpha)
                 fingerprint["decision"] = "domain-priority (3.2)" if domain else "AWSRE (3.3)"
                 fingerprint["context"] = context_key
+                if dynamic is not None:
+                    fingerprint["decision"] = "dynamic alpha by attack regime (3.2.6)"
+                    fingerprint["attack_regime"] = regime_key
                 fingerprint["awsre_priority_w_mse_ber_time"] = None if weights is None else list(weights)
                 entries.append({
                     "domain": domain,
+                    "dynamic": dynamic,
                     "name": photo_name,
                     "session_id": new_session_id(),
                     "created_local": now_local_text(),
