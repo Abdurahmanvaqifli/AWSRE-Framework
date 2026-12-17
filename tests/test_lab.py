@@ -206,7 +206,8 @@ def test_method_comparison_and_export(photo, embedded):
 
     rows = compare_methods(photo, default_mark(), [15.0])
     assert {r.method for r in rows} <= set(ALL_METHODS) and len(rows) >= 3
-    assert all(r.in_recommender == (r.method in ("DCT", "DWT", "DCT-SVD")) for r in rows)
+    from core.recommender import TRAINED_METHODS
+    assert all(r.in_recommender == (r.method in TRAINED_METHODS) for r in rows)
     assert all(0 <= r.attacks_survived <= 16 and r.psnr > 20 for r in rows)
 
     measured = measure_strategy(photo, default_mark(), "DCT", 15.0)

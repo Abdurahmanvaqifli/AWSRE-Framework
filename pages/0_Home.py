@@ -1297,7 +1297,8 @@ def show_privacy(index: int, entry, embedded) -> None:
 
 
 def show_method_comparison(index: int, entry) -> None:
-    st.caption(t(
+    _not_trained = [m for m in ALL_METHODS if m not in TRAINED_METHODS]
+    st.caption((t(
         "Every method in the code, embedded and attacked for real on this photo with the same mark, "
         "key, α values, 16 training attacks and seed. Measured, not predicted. Only {r} are in "
         "AWSRE's recommender; {o} are measured for comparison. {n} were studied in separate experiments "
@@ -1306,9 +1307,18 @@ def show_method_comparison(index: int, entry) -> None:
         "toxumla həqiqətən yeridilir və hücuma məruz qalır. Ölçülür, proqnozlaşdırılmır. AWSRE-nin "
         "tövsiyə modelində yalnız {r} var; {o} müqayisə üçün ölçülür. {n} dissertasiyanın ayrıca "
         "eksperimentlərində öyrənilib və bu saytın kodunda yoxdur.",
-    ).format(
+    ) if _not_trained else t(
+        "Every method in the code, embedded and attacked for real on this photo with the same mark, "
+        "key, α values, 16 training attacks and seed. Measured, not predicted. All of them ({r}) are in "
+        "AWSRE's recommender. {n} were studied in separate experiments of the dissertation and are not "
+        "part of this site's code.",
+        "Koddakı bütün üsullar bu şəkil üzərində eyni nişan, açar, α dəyərləri, 16 təlim hücumu və "
+        "toxumla həqiqətən yeridilir və hücuma məruz qalır. Ölçülür, proqnozlaşdırılmır. Hamısı ({r}) "
+        "AWSRE-nin tövsiyə modelindədir. {n} dissertasiyanın ayrıca eksperimentlərində öyrənilib və bu "
+        "saytın kodunda yoxdur.",
+    )).format(
         r=", ".join(TRAINED_METHODS),
-        o=", ".join(m for m in ALL_METHODS if m not in TRAINED_METHODS),
+        o=", ".join(_not_trained),
         n=t("DFT and DFT-DWT (4.2.4), the autoencoder (2.3)", "DFT və DFT-DWT (4.2.4), avtokodlayıcı (2.3)"),
     ))
     alpha_column, button_column = st.columns([2, 1])

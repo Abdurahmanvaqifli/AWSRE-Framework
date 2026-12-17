@@ -1,0 +1,261 @@
+{
+  "version": "awsre_6method_lightgbm_v1",
+  "evaluation": "5-fold cross-validation grouped by host image; every context is tested once by a model that never saw its host image",
+  "dataset_rows": 816000,
+  "strategy_rows": 48000,
+  "hosts": 800,
+  "hosts_by_dataset": {
+    "MS_COCO": 400,
+    "OXFORD_PET": 400
+  },
+  "methods": [
+    "BLOCK-SVD",
+    "DCT",
+    "DCT-QIM",
+    "DCT-SVD",
+    "DWT",
+    "DWT-SVD"
+  ],
+  "alphas": [
+    10.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0
+  ],
+  "strategies": 30,
+  "r2": {
+    "clean_psnr": 0.9948070952541287,
+    "clean_ssim": 0.9375590835596591,
+    "clean_mse": 0.9905298166041645,
+    "mean_attack_ber": 0.8907727749204918,
+    "embedding_time_seconds": 0.6065000296658202,
+    "attack_ber": 0.9641928496148043
+  },
+  "recommendation": {
+    "contexts": 1600,
+    "pareto_hit_rate": 0.964375,
+    "oracle_match_rate": 0.550625,
+    "mean_utopia_excess": 0.037457368722331956,
+    "best_fixed_strategy": {
+      "method": "DCT",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.9425,
+      "mean_utopia_excess": 0.0477379375118119
+    },
+    "best_fixed_by_pareto_hit": {
+      "method": "DWT",
+      "alpha": 10.0,
+      "pareto_hit_rate": 1.0,
+      "mean_utopia_excess": 0.4132880875024077
+    },
+    "paired_vs_best_fixed": {
+      "pareto_hit_diff": 0.021875,
+      "pareto_hit_diff_ci95": [
+        0.013734375000000002,
+        0.030625
+      ],
+      "utopia_excess_diff": -0.010280568789479921,
+      "utopia_excess_diff_ci95": [
+        -0.014710231427865034,
+        -0.006253486096166346
+      ]
+    },
+    "old3_only_pareto_hit_rate_within_all": 0.97,
+    "old3_only_mean_utopia_excess": 0.05622608259329016,
+    "awsre_pick_share_by_method": {
+      "DCT": 0.7975,
+      "DWT": 0.195,
+      "DWT-SVD": 0.0075
+    },
+    "oracle_pick_share_by_method": {
+      "DCT": 0.6606,
+      "DWT": 0.2844,
+      "DWT-SVD": 0.0544,
+      "BLOCK-SVD": 0.0006
+    },
+    "distinct_awsre_picks": 7
+  },
+  "fixed_strategies": [
+    {
+      "method": "DCT",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.9425,
+      "utopia_excess": 0.0477
+    },
+    {
+      "method": "DWT",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.8625,
+      "utopia_excess": 0.0972
+    },
+    {
+      "method": "DWT",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.9344,
+      "utopia_excess": 0.101
+    },
+    {
+      "method": "DCT",
+      "alpha": 10.0,
+      "pareto_hit_rate": 0.9525,
+      "utopia_excess": 0.1017
+    },
+    {
+      "method": "DWT",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.7462,
+      "utopia_excess": 0.1544
+    },
+    {
+      "method": "DCT",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.9581,
+      "utopia_excess": 0.2185
+    },
+    {
+      "method": "DWT",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.9981,
+      "utopia_excess": 0.2475
+    },
+    {
+      "method": "DWT",
+      "alpha": 10.0,
+      "pareto_hit_rate": 1.0,
+      "utopia_excess": 0.4133
+    },
+    {
+      "method": "DCT",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.9512,
+      "utopia_excess": 0.4603
+    },
+    {
+      "method": "DWT-SVD",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.3225,
+      "utopia_excess": 0.6204
+    },
+    {
+      "method": "DWT-SVD",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.3575,
+      "utopia_excess": 0.6364
+    },
+    {
+      "method": "DCT-QIM",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.0,
+      "utopia_excess": 0.6466
+    },
+    {
+      "method": "DCT-QIM",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.0012,
+      "utopia_excess": 0.6605
+    },
+    {
+      "method": "DWT-SVD",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.395,
+      "utopia_excess": 0.6684
+    },
+    {
+      "method": "DCT-QIM",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.0,
+      "utopia_excess": 0.7386
+    },
+    {
+      "method": "DCT",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.9512,
+      "utopia_excess": 0.7624
+    },
+    {
+      "method": "DWT-SVD",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.4581,
+      "utopia_excess": 0.7651
+    },
+    {
+      "method": "DCT-QIM",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.0369,
+      "utopia_excess": 0.83
+    },
+    {
+      "method": "DWT-SVD",
+      "alpha": 10.0,
+      "pareto_hit_rate": 0.6112,
+      "utopia_excess": 0.9027
+    },
+    {
+      "method": "DCT-QIM",
+      "alpha": 10.0,
+      "pareto_hit_rate": 0.0588,
+      "utopia_excess": 0.9845
+    },
+    {
+      "method": "BLOCK-SVD",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.01,
+      "utopia_excess": 1.145
+    },
+    {
+      "method": "BLOCK-SVD",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.0106,
+      "utopia_excess": 1.1486
+    },
+    {
+      "method": "BLOCK-SVD",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.0062,
+      "utopia_excess": 1.1581
+    },
+    {
+      "method": "BLOCK-SVD",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.0544,
+      "utopia_excess": 1.1893
+    },
+    {
+      "method": "BLOCK-SVD",
+      "alpha": 10.0,
+      "pareto_hit_rate": 0.8894,
+      "utopia_excess": 1.1909
+    },
+    {
+      "method": "DCT-SVD",
+      "alpha": 25.0,
+      "pareto_hit_rate": 0.0075,
+      "utopia_excess": 1.421
+    },
+    {
+      "method": "DCT-SVD",
+      "alpha": 20.0,
+      "pareto_hit_rate": 0.0031,
+      "utopia_excess": 1.425
+    },
+    {
+      "method": "DCT-SVD",
+      "alpha": 30.0,
+      "pareto_hit_rate": 0.0094,
+      "utopia_excess": 1.4516
+    },
+    {
+      "method": "DCT-SVD",
+      "alpha": 15.0,
+      "pareto_hit_rate": 0.0062,
+      "utopia_excess": 1.4874
+    },
+    {
+      "method": "DCT-SVD",
+      "alpha": 10.0,
+      "pareto_hit_rate": 0.0138,
+      "utopia_excess": 1.6223
+    }
+  ]
+}
