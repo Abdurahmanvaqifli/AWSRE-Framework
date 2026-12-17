@@ -100,11 +100,16 @@ def results_pdf(
     difference: np.ndarray,
     difference_gain: float,
     attack_label,                    # callable(attack, parameter) -> str
+    domain=None,                     # core.domain_priority.DomainChoice or None
+    awsre_winner=None,               # (method, alpha) AWSRE chose; default: awsre_row
     sweep: Optional[Sequence] = None,
     found_threshold: float = 0.30,
 ) -> bytes:
     from fpdf import FPDF
 
+    if awsre_winner is None:
+        awsre_winner = (awsre_row.method, awsre_row.alpha)
+    awsre_winner = (str(awsre_winner[0]), float(awsre_winner[1]))
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_font("DejaVu", "", str(FONT_DIR / "DejaVuSans.ttf"))
@@ -145,20 +150,40 @@ def results_pdf(
     )
 
     heading(_tr(az, "1. Recommended strategy", "1. Tövsiyə olunan strategiya"))
+    if domain is not None:
+        paragraph(_tr(
+            az,
+            "Domain-priority mode (dissertation 3.2), context: {c}. Block-SVD was embedded and attacked at every "
+            "tested α; α* = {a:g} maximises U_c(α) with the weights of Table 3.2.1 (PSNR, SSIM, BER, correlation = {w}).",
+            "Domen-prioritetli rejim (dissertasiya 3.2), kontekst: {c}. Block-SVD hər sınanan α ilə yeridilib və "
+            "hücuma məruz qalıb; α* = {a:g} Cədvəl 3.2.1-in çəkiləri ilə U_c(α)-nı maksimallaşdırır "
+            "(PSNR, SSIM, BER, korrelyasiya = {w}).",
+        ).format(c=domain.context.name_en if not az else domain.context.name_az, a=domain.alpha,
+                 w=", ".join(f"{w:.3f}" for w in domain.context.weights)))
+        table(
+            ["α", "PSNR (dB)", "SSIM", "BER", _tr(az, "Corr.", "Korr."), "U_c(α)"],
+            [[("► " if r.alpha == domain.alpha else "") + f"{r.alpha:g}", f"{r.psnr:.2f}", f"{r.ssim:.4f}",
+              f"{r.ber:.1%}", f"{r.correlation:.3f}", f"{r.utility:.3f}"] for r in domain.rows],
+            [24, 30, 30, 30, 30, 30],
+        )
+        paragraph(_tr(az, "For comparison, AWSRE's predictions without a domain label:",
+                      "Müqayisə üçün, tətbiq etiketi olmadan AWSRE proqnozları:"))
     paragraph(
         _tr(
             az,
             "AWSRE predicted {n} strategies (method × α) before embedding and chose {m}, α = {a:g}: "
-            "the Pareto-optimal strategy closest to the ideal point of predicted distortion (MSE), "
-            "mean wrong bits after 16 attacks (BER) and embedding time.",
+            "without a priority the Pareto-optimal strategy closest to the utopia point (eq. 3.3.3), with "
+            "one the smallest weighted sum (eq. 3.3.4) of predicted distortion (MSE), mean wrong bits after "
+            "16 attacks (BER) and embedding time. The priority used is listed at the end.",
             "AWSRE yeridilmədən əvvəl {n} strategiyanı (üsul × α) proqnozlaşdırdı və {m}, α = {a:g} seçdi: "
-            "proqnozlaşdırılan təhrif (MSE), 16 hücumdan sonra orta səhv bitlər (BER) və yeridilmə "
-            "vaxtı üzrə ideal nöqtəyə ən yaxın Pareto-optimal strategiya.",
-        ).format(n=len(candidates), m=awsre_row.method, a=awsre_row.alpha)
+            "prioritet verilmədikdə utopiya nöqtəsinə ən yaxın Pareto-optimal strategiya (3.3.3), verildikdə "
+            "proqnozlaşdırılan təhrif (MSE), 16 hücumdan sonra orta səhv bitlər (BER) və yeridilmə vaxtının "
+            "ən kiçik çəkili cəmi (3.3.4). İstifadə olunan prioritet sonda göstərilib.",
+        ).format(n=len(candidates), m=awsre_winner[0], a=awsre_winner[1])
     )
     rows = []
     for _, row in candidates.sort_values(["method", "alpha"]).iterrows():
-        chosen = row["method"] == awsre_row.method and float(row["alpha"]) == awsre_row.alpha
+        chosen = row["method"] == awsre_winner[0] and float(row["alpha"]) == awsre_winner[1]
         rows.append([
             ("► " if chosen else "") + str(row["method"]),
             f"{row['alpha']:g}",

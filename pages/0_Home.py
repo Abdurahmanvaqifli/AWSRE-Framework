@@ -60,6 +60,8 @@ from core.lab import (
     run_fingerprint,
     wpsnr,
 )
+from core.domain_priority import DOMAIN_CONTEXTS, DOMAIN_CONTEXTS_BY_KEY, DOMAIN_METHOD, choose_alpha, measure_alphas
+from core.priorities import explain_choice, priority_picks
 from core.protect import measure_strategy
 from core.provenance import make_record, png_with_record, read_record
 from core.report import now_local_text, results_csv, results_pdf
@@ -163,7 +165,7 @@ def attack_label(attack: str, parameter: float) -> str:
 
 
 def strategy_name(row) -> str:
-    return ("AWSRE: " if row.is_awsre else "") + f"{row.method}, α = {row.alpha:g}"
+    return ("🏆 " if row.is_awsre else "") + f"{row.method}, α = {row.alpha:g}"
 
 
 def custom_mark_input(key: str):
@@ -407,19 +409,21 @@ def show_strategy_grid(result) -> None:
         t(
             "Before embedding anything, AWSRE predicted how all {n} strategies "
             "would do on this photo from its measured features, and picked the "
-            "best balance of invisibility, robustness and speed: **{m}, α = {a:g}**.",
+            "best balance of invisibility, robustness and speed for your priorities: **{m}, α = {a:g}**.",
             "AWSRE heç nə yerləşdirmədən əvvəl bu şəklin ölçülmüş "
             "xüsusiyyətlərinə görə {n} strategiyanın nəticəsini proqnozlaşdırdı "
-            "və görünməzlik, davamlılıq və sürət arasında ən balanslısını "
-            "seçdi: **{m}, α = {a:g}**.",
-        ).format(n=len(result.recommendation.candidates), m=result.method, a=result.alpha)
+            "və prioritetlərinizə görə görünməzlik, dayanıqlılıq və sürət arasında "
+            "ən balanslısını seçdi: **{m}, α = {a:g}**.",
+        ).format(n=len(result.recommendation.candidates), m=result.recommendation.winner["method"],
+                 a=float(result.recommendation.winner["alpha"]))
     )
 
     grid = result.recommendation.candidates[
         ["method", "alpha", "pareto_optimal", "pred_clean_psnr", "pred_mean_attack_ber"]
     ].copy()
     grid["alpha_label"] = grid["alpha"].map(lambda a: f"α {a:g}")
-    grid["is_winner"] = (grid["method"] == result.method) & (grid["alpha"] == result.alpha)
+    winner = result.recommendation.winner
+    grid["is_winner"] = (grid["method"] == winner["method"]) & (grid["alpha"] == winner["alpha"])
     # Each cell shows both sides of the trade-off: invisibility on top,
     # robustness below. Showing PSNR alone made the highest-PSNR cell look
     # like the obvious winner.
@@ -466,15 +470,15 @@ def show_strategy_grid(result) -> None:
             "Pareto-optimal: no other strategy is "
             "predicted to be at least as good on all three objectives (distortion, "
             "wrong bits after attacks, time) and better on one. 🏆 = among the ✓, "
-            "the one closest to the ideal point: AWSRE's choice.",
+            "the one closest to the ideal point with your priority weights: AWSRE's choice.",
             "Hər hüceyrə: proqnozlaşdırılan PSNR (dB, yüksək = daha görünməz) və "
             "hücumdan sonra proqnozlaşdırılan səhv bitlər (aşağı = daha davamlı). "
             "Ən yüksək PSNR avtomatik ən yaxşı deyil: adətən daha çox səhv bitlə "
             "gəlir. ✓ = Pareto-optimal: heç bir "
             "başqa strategiyanın üç meyarın (təhrif, hücumdan sonra səhv bitlər, "
             "vaxt) hamısında ən azı onun qədər yaxşı və birində daha yaxşı olacağı "
-            "proqnozlaşdırılmır. 🏆 = ✓-lar arasında ideal nöqtəyə ən yaxın olan: "
-            "AWSRE-nin seçimi.",
+            "proqnozlaşdırılmır. 🏆 = ✓-lar arasında prioritet çəkilərinizlə ideal "
+            "nöqtəyə ən yaxın olan: AWSRE-nin seçimi.",
         )
     )
 
@@ -527,7 +531,12 @@ def show_measurement_table(comparison) -> None:
     ).format(
         pe=abs(awsre_row.predicted_psnr - awsre_row.psnr),
         be=abs(awsre_row.predicted_ber - awsre_row.mean_attack_ber),
-    )
+    ) if np.isfinite(awsre_row.predicted_psnr) else t(
+        "{m} (the domain-priority choice) is outside the models' trained methods, so it has no "
+        "prediction: its values are measured only. Others: predicted before embedding, then measured. ",
+        "{m} (domen-prioritetli seçim) modellərin öyrədildiyi üsullardan kənardadır, ona görə onun "
+        "proqnozu yoxdur: dəyərləri yalnız ölçülüb. Digərləri: yeridilmədən əvvəl proqnozlaşdırılıb, sonra ölçülüb. ",
+    ).format(m=awsre_row.method)
     if not others:
         caption += t(
             "The other strategies were not embedded: AWSRE chose from their "
@@ -535,7 +544,7 @@ def show_measurement_table(comparison) -> None:
             "Digər strategiyalar yerləşdirilmədi: AWSRE onların proqnozuna görə "
             "seçdi. İstənilən biri ilə aşağıda müqayisə edə bilərsiniz.",
         )
-    else:
+    elif np.isfinite(awsre_row.predicted_psnr):
         beaten = any(
             row.psnr >= awsre_row.psnr
             and row.mean_attack_ber <= awsre_row.mean_attack_ber
@@ -651,7 +660,7 @@ def show_compare_controls(entry_index: int, entry) -> None:
     ).format(m=other_method, a=other_alpha)):
         measured = measure_candidate(
             entry["original"], entry["mark"], entry["result"].recommendation, other_method, float(other_alpha),
-            attack_model=attack_model,
+            attack_model=attack_model, chosen=(entry["result"].method, entry["result"].alpha),
         )
     update_entry(entry_index, comparison=entry["comparison"] + [measured])
     st.rerun()
@@ -663,6 +672,279 @@ def update_entry(index: int, **changes) -> None:
     entries[index] = {**entries[index], **changes}
     batch["entries"] = entries
     st.session_state["home_protect_batch"] = batch
+
+
+# ============================================================
+# PRIORITIES: the dissertation's two adaptive modes (3.2 and 3.3, joined in 3.4)
+# ============================================================
+
+OBJECTIVE_LABELS = {
+    "invisibility": ("Invisibility (MSE)", "Görünməzlik (MSE)"),
+    "robustness": ("Robustness (BER)", "Dayanıqlılıq (BER)"),
+    "speed": ("Speed (time)", "Sürət (vaxt)"),
+}
+UNKNOWN_CONTEXT = "unknown"
+
+
+def context_name(key: str) -> str:
+    if key == UNKNOWN_CONTEXT:
+        return t("Not known → AWSRE (2nd novelty)", "Məlum deyil → AWSRE (2-ci elmi yenilik)")
+    context = DOMAIN_CONTEXTS_BY_KEY[key]
+    return t(context.name_en, context.name_az) + t(" → domain priority (1st novelty)", " → domen-prioritetli (1-ci elmi yenilik)")
+
+
+def priority_panel():
+    """Returns (context key, AWSRE priority weights or None)."""
+    st.subheader(t("2 · Priorities", "2 · Prioritetlər"))
+    st.caption(t(
+        "As in the dissertation (3.4): if the application domain is known, its priorities choose α "
+        "(domain-priority mode, 3.2); if not, AWSRE chooses the method and α from the photo's "
+        "features (3.3).",
+        "Dissertasiyadakı kimi (3.4): tətbiq sahəsi məlumdursa, onun prioritetləri α-nı seçir "
+        "(domen-prioritetli rejim, 3.2); məlum deyilsə, AWSRE şəklin xüsusiyyətlərinə görə üsulu və "
+        "α-nı seçir (3.3).",
+    ))
+    context_key = st.selectbox(
+        t("Application domain", "Tətbiq sahəsi"),
+        [UNKNOWN_CONTEXT] + [c.key for c in DOMAIN_CONTEXTS],
+        format_func=context_name,
+        key="home_context",
+    )
+    if context_key != UNKNOWN_CONTEXT:
+        context = DOMAIN_CONTEXTS_BY_KEY[context_key]
+        st.dataframe(
+            [{"PSNR": f"{context.weights[0]:.3f}", "SSIM": f"{context.weights[1]:.3f}",
+              "BER": f"{context.weights[2]:.3f}", t("Correlation", "Korrelyasiya"): f"{context.weights[3]:.3f}"}],
+            hide_index=True, use_container_width=True,
+        )
+        st.caption(t(
+            "{why} Weights from Table 3.2.1 (literature-based fuzzy AHP). On Protect, the photo is embedded "
+            "with Block-SVD at every α in {{5, 10, 15, 20, 25, 30, 40, 50}}, attacked (JPEG 70, noise σ 2/3/5, "
+            "blur 7×7) and α* = argmax U_c(α) is used (eq. 3.2.3–3.2.4).",
+            "{why} Çəkilər Cədvəl 3.2.1-dəndir (ədəbiyyat əsaslı qeyri-səlis AHP). \"Qoru\" basılanda şəkil "
+            "{{5, 10, 15, 20, 25, 30, 40, 50}} α-larının hər biri ilə Block-SVD üsulu ilə yeridilir, hücuma məruz "
+            "qalır (JPEG 70, küy σ 2/3/5, bulanıqlıq 7×7) və α* = argmax U_c(α) istifadə olunur (3.2.3–3.2.4).",
+        ).format(why=t(context.reason_en, context.reason_az)))
+        return context_key, None
+
+    expert = st.toggle(
+        t("Expert mode: set an AWSRE priority", "Geniş rejim: AWSRE prioriteti ver"),
+        key="home_expert_mode",
+        help=t(
+            "Off: no priority, the Pareto-optimal strategy closest to the utopia point (eq. 3.3.3). "
+            "On: priority vector w, weighted sum of normalised objectives (eq. 3.3.4).",
+            "Söndürülü: prioritet yoxdur, utopiya nöqtəsinə ən yaxın Pareto-optimal strategiya (3.3.3). "
+            "Açıq: w prioritet vektoru, normallaşdırılmış məqsədlərin çəkili cəmi (3.3.4).",
+        ),
+    )
+    if not expert:
+        st.caption(t(
+            "No priority: Pareto front, then the strategy closest to the utopia point (eq. 3.3.3).",
+            "Prioritet yoxdur: Pareto cəbhəsi, sonra utopiya nöqtəsinə ən yaxın strategiya (3.3.3).",
+        ))
+        return context_key, None
+    columns = st.columns(3)
+    values = []
+    for column, objective in zip(columns, OBJECTIVE_LABELS):
+        with column:
+            values.append(st.slider(t(*OBJECTIVE_LABELS[objective]), 0.0, 1.0, 1 / 3, step=0.05,
+                                    key=f"home_weight_{objective}", format="%.2f"))
+    if sum(values) == 0:
+        st.warning(t("All weights are 0; using equal weights.", "Bütün çəkilər 0-dır; bərabər çəkilər istifadə olunur."))
+        values = [1.0, 1.0, 1.0]
+    weights = tuple(round(v / sum(values), 4) for v in values)
+    st.caption(t(
+        "w = ({w}) after scaling to sum 1. AWSRE picks argmin Σ w_k·ṽ_k(s) over the candidate strategies (eq. 3.3.4); "
+        "with every w_k > 0 the pick is always Pareto-optimal.",
+        "Cəmi 1 olacaq şəkildə miqyaslandıqdan sonra w = ({w}). AWSRE namizəd strategiyalar arasından "
+        "argmin Σ w_k·ṽ_k(s) seçir (3.3.4); bütün w_k > 0 olduqda seçim həmişə Pareto-optimaldır.",
+    ).format(w="; ".join(f"{w:.2f}" for w in weights)))
+    return context_key, weights
+
+
+def show_domain_choice(domain) -> None:
+    rows = domain.rows
+    st.markdown(
+        t(
+            "**Domain-priority mode, {c}.** Block-SVD was embedded and attacked at all {n} α values on this "
+            "photo; U_c(α) is highest at **α* = {a:g}**.",
+            "**Domen-prioritetli rejim, {c}.** Block-SVD bu şəkildə {n} α dəyərinin hamısı ilə yeridilib və "
+            "hücuma məruz qalıb; U_c(α) ən böyük qiymətini **α* = {a:g}**-də alır.",
+        ).format(c=t(domain.context.name_en, domain.context.name_az).lower(), n=len(rows), a=domain.alpha)
+    )
+    frame = pd.DataFrame([{"alpha": r.alpha, "utility": r.utility, "chosen": r.alpha == domain.alpha} for r in rows])
+    bars = alt.Chart(frame).mark_bar().encode(
+        x=alt.X("alpha:O", title="α"),
+        y=alt.Y("utility:Q", title=t("Utility U_c(α) (higher is better)", "Faydalılıq U_c(α) (yüksək daha yaxşı)"),
+                scale=alt.Scale(domain=[0, 1])),
+        color=alt.condition(alt.datum.chosen, alt.value(TEAL), alt.value("#B9CFCD")),
+        tooltip=[alt.Tooltip("alpha:O", title="α"), alt.Tooltip("utility:Q", title="U", format=".3f")],
+    )
+    st.altair_chart(bars.properties(height=220), use_container_width=True)
+    st.dataframe(
+        [
+            {
+                "α": f"{r.alpha:g}" + (" ★" if r.alpha == domain.alpha else ""),
+                "PSNR (dB)": f"{r.psnr:.2f}", "SSIM": f"{r.ssim:.4f}",
+                t("BER (5 attacks)", "BER (5 hücum)"): f"{r.ber:.1%}",
+                t("Corr. (5 attacks)", "Korr. (5 hücum)"): f"{r.correlation:.3f}",
+                "z (PSNR, SSIM, BER, Corr)": ", ".join(f"{z:.2f}" for z in r.z),
+                "U_c(α)": f"{r.utility:.3f}",
+            }
+            for r in rows
+        ],
+        hide_index=True, use_container_width=True,
+    )
+    picks = {c.key: choose_alpha(rows, c).alpha for c in DOMAIN_CONTEXTS}
+    st.markdown(
+        t("**The same measurements under each domain profile:** ", "**Eyni ölçmələr hər domen profilində:** ")
+        + " · ".join(f"{t(c.name_en, c.name_az)}: α* = {picks[c.key]:g}" for c in DOMAIN_CONTEXTS)
+    )
+    st.caption(t(
+        "Measured, not predicted. z: each criterion min-max normalised over the tested α (BER as a cost, "
+        "eq. 3.2.1–3.2.2). In the dissertation the normalisation runs over the 50 images of each context and the "
+        "chosen α beat a universal fixed α by 2.2–3.4% in two protocols; here it runs over this one photo.",
+        "Ölçülüb, proqnozlaşdırılmayıb. z: hər meyar sınanan α-lar üzrə min-maks normallaşdırılıb (BER xərc "
+        "meyarı kimi, 3.2.1–3.2.2). Dissertasiyada normallaşdırma hər kontekstin 50 təsviri üzrə aparılır və "
+        "seçilmiş α iki protokolda universal sabit α-dan 2,2–3,4% yaxşı olub; burada isə bu bir şəkil üzrədir.",
+    ))
+
+
+def show_pareto_chart(result) -> None:
+    winner = result.recommendation.winner
+    candidates = result.recommendation.candidates.copy()
+    candidates["strategy"] = [f"{m}, α = {a:g}" for m, a in zip(candidates["method"], candidates["alpha"])]
+    candidates["alpha_text"] = [f"{a:g}" for a in candidates["alpha"]]
+    candidates["chosen"] = (candidates["method"] == winner["method"]) & (candidates["alpha"] == winner["alpha"])
+    candidates["front"] = np.where(candidates["pareto_optimal"], t("Pareto-optimal", "Pareto-optimal"), t("dominated", "üstələnmiş"))
+    base = alt.Chart(candidates).encode(
+        x=alt.X("pred_clean_psnr:Q", title=t("Predicted PSNR, dB (→ more invisible)", "Proqnoz PSNR, dB (→ daha görünməz)"),
+                scale=alt.Scale(zero=False)),
+        y=alt.Y("pred_mean_attack_ber:Q", title=t("Predicted BER after attacks (↑ more robust)",
+                                                  "Hücumdan sonra proqnoz BER (↑ daha dayanıqlı)"),
+                axis=alt.Axis(format="%"), scale=alt.Scale(zero=False, reverse=True)),
+        tooltip=[
+            alt.Tooltip("strategy:N", title=t("Strategy", "Strategiya")),
+            alt.Tooltip("pred_clean_psnr:Q", title="PSNR (dB)", format=".2f"),
+            alt.Tooltip("pred_mean_attack_ber:Q", title="BER", format=".1%"),
+            alt.Tooltip("pred_embedding_time_seconds:Q", title=t("Time (s)", "Vaxt (s)"), format=".3f"),
+            alt.Tooltip("front:N", title="Pareto"),
+        ],
+    )
+    points = base.mark_point(size=110, filled=True).encode(
+        color=alt.Color("method:N", title=t("Method", "Üsul"), sort=TRAINED_METHODS,
+                        scale=alt.Scale(range=[TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72"])),
+        shape=alt.Shape("front:N", title=None,
+                        scale=alt.Scale(domain=[t("Pareto-optimal", "Pareto-optimal"), t("dominated", "üstələnmiş")],
+                                        range=["circle", "cross"])),
+    )
+    labels = base.mark_text(dy=-11, fontSize=10, color="#13201F").encode(text="alpha_text:N")
+    chosen = alt.Chart(candidates[candidates["chosen"]]).mark_point(size=520, stroke="#13201F", strokeWidth=2.5).encode(
+        x="pred_clean_psnr:Q", y="pred_mean_attack_ber:Q"
+    )
+    st.altair_chart((points + labels + chosen).properties(height=340), use_container_width=True)
+    st.caption(
+        t(
+            "Each point is one strategy (method, number = α), as predicted for this photo before "
+            "embedding. Right and up is better on both axes. The ring marks AWSRE's choice. The "
+            "front is computed on three objectives (also time), so a point can be Pareto-optimal "
+            "here while looking beaten on these two axes.",
+            "Hər nöqtə bir strategiyadır (üsul, rəqəm = α), yeridilmədən əvvəl bu şəkil üçün "
+            "proqnozlaşdırılıb. Sağa və yuxarı hər iki oxda daha yaxşıdır. Halqa AWSRE-nin seçimidir. "
+            "Cəbhə üç meyar (vaxt da daxil) üzrə hesablanır, ona görə nöqtə bu iki oxda üstələnmiş "
+            "görünsə də Pareto-optimal ola bilər.",
+        )
+    )
+
+
+def show_choice_explanation(result, weights) -> None:
+    candidates = result.recommendation.candidates
+    winner = result.recommendation.winner
+    position = int(np.flatnonzero((candidates["method"] == winner["method"]) & (candidates["alpha"] == winner["alpha"]))[0])
+    facts = explain_choice(candidates, position)
+    rank_text = ", ".join(
+        t("{o} {r}/{n}", "{o} {r}/{n}").format(o=t(*OBJECTIVE_LABELS[k]).lower(), r=r, n=facts.n_pareto)
+        for k, r in facts.ranks.items()
+    )
+    rule = (
+        t("closest to the utopia point (eq. 3.3.3)", "utopiya nöqtəsinə ən yaxın (3.3.3)") if weights is None
+        else t("smallest weighted sum with w = ({w}) (eq. 3.3.4)", "w = ({w}) ilə ən kiçik çəkili cəm (3.3.4)").format(
+            w="; ".join(f"{w:.2f}" for w in weights))
+    )
+    st.markdown(
+        t(
+            "**What the models computed.** Of {n} strategies, {p} are predicted Pareto-optimal. AWSRE's choice, "
+            "{rule}: **{m}, α = {a:g}**. Its place among the Pareto-optimal ones (1 = best): {ranks}.",
+            "**Modellərin hesabladığı.** {n} strategiyadan {p}-i Pareto-optimal proqnozlaşdırılıb. AWSRE-nin "
+            "seçimi, {rule}: **{m}, α = {a:g}**. Pareto-optimallar arasında yeri (1 = ən yaxşı): {ranks}.",
+        ).format(n=facts.n_candidates, p=facts.n_pareto, rule=rule, m=winner["method"], a=float(winner["alpha"]),
+                 ranks=rank_text)
+    )
+    lines = [
+        t(
+            "- {m}, α = {a:g} would be {psnr:+.2f} dB in PSNR, {ber:+.1f} pp in wrong bits and {time:+.3f} s in time.",
+            "- {m}, α = {a:g}: PSNR-də {psnr:+.2f} dB, səhv bitlərdə {ber:+.1f} faiz bəndi, vaxtda {time:+.3f} s fərq olardı.",
+        ).format(m=a.method, a=a.alpha, psnr=a.psnr_gain_db, ber=-100 * a.ber_gain, time=-a.time_gain_s)
+        for a in facts.alternatives
+    ]
+    if lines:
+        st.markdown(t("Nearest alternatives on the front (predicted, compared with the choice):",
+                      "Cəbhədəki ən yaxın alternativlər (proqnoz, seçimlə müqayisədə):") + "\n" + "\n".join(lines))
+
+    picks = priority_picks(candidates, weights)
+    rule_names = {
+        "none": t("No priority (3.3.3)", "Prioritetsiz (3.3.3)"),
+        "equal": t("Equal weights (3.3.4)", "Bərabər çəkilər (3.3.4)"),
+        "user": t("Your weights (3.3.4)", "Sizin çəkilər (3.3.4)"),
+    }
+    st.dataframe(
+        [
+            {
+                t("Rule", "Qayda"): rule_names[row.rule],
+                "w (MSE; BER; " + t("time", "vaxt") + ")": "—" if row.weights is None else "; ".join(f"{w:.2f}" for w in row.weights),
+                t("Choice", "Seçim"): f"{row.method}, α = {row.alpha:g}",
+                t("PSNR pred. (dB)", "PSNR proqnoz (dB)"): f"{row.pred_clean_psnr:.2f}",
+                t("BER pred.", "BER proqnoz"): f"{row.pred_mean_attack_ber:.1%}",
+                t("Time pred. (s)", "Vaxt proqnoz (s)"): f"{row.pred_embedding_time_seconds:.3f}",
+            }
+            for row in picks.itertuples()
+        ],
+        hide_index=True,
+        use_container_width=True,
+    )
+    st.caption(t(
+        "Dissertation, Table 4.6.13: with random priorities AWSRE deviated 19.1% less from the ideal choice than "
+        "the best fixed strategy chosen for each priority; with equal weights and the robustness priority there "
+        "is no advantage (the best fixed strategy there is DCT α = 15).",
+        "Dissertasiya, Cədvəl 4.6.13: təsadüfi prioritetlərdə AWSRE hər prioritet üçün seçilmiş ən yaxşı sabit "
+        "strategiyadan ideal seçimdən 19,1% az sapıb; bərabər çəkilərdə və dayanıqlılıq prioritetində üstünlük "
+        "yoxdur (orada ən yaxşı sabit strategiya DCT α = 15-dir).",
+    ))
+
+    with st.expander(t("Photo descriptors the models used", "Modellərin istifadə etdiyi təsvir deskriptorları")):
+        first = candidates.iloc[0]
+        descriptors = [
+            ("host_edge_density", t("Edge density", "Kənar sıxlığı")),
+            ("host_texture_variance", t("Texture variance", "Tekstura dispersiyası")),
+            ("host_brightness", t("Brightness", "Parlaqlıq")),
+            ("host_entropy", t("Entropy (bits)", "Entropiya (bit)")),
+            ("host_contrast", t("Contrast", "Kontrast")),
+            ("host_image_complexity_score", t("Complexity score", "Mürəkkəblik göstəricisi")),
+        ]
+        st.dataframe(
+            [{t("Descriptor", "Deskriptor"): label, t("Value", "Dəyər"): f"{float(first[column]):.4g}"}
+             for column, label in descriptors],
+            hide_index=True,
+            use_container_width=True,
+        )
+        st.caption(t(
+            "Measured on this photo and fed to the models with the mark's features. The dissertation found that "
+            "the descriptors' benefit is in the stability of the decision and in following priorities, not in "
+            "Pareto hit rate (strategy-only model 96.74% vs full model 96.52%, p = 0.33).",
+            "Bu şəkil üzərində ölçülüb və nişanın xüsusiyyətləri ilə birlikdə modellərə verilib. Dissertasiyaya "
+            "görə deskriptorların faydası Pareto uyğunluğunda deyil, qərarın sabitliyində və prioritetə uyğun "
+            "seçimdədir (yalnız strategiya modeli 96,74%, tam model 96,52%, p = 0,33).",
+        ))
 
 
 # ============================================================
@@ -936,6 +1218,9 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
                     difference_gain=gain,
                     attack_label=attack_label,
                     sweep=entry.get("sweep"),
+                    domain=entry.get("domain"),
+                    awsre_winner=(entry["result"].recommendation.winner["method"],
+                                  entry["result"].recommendation.winner["alpha"]),
                     found_threshold=FOUND_BER_THRESHOLD,
                 )
             st.session_state[f"home_export_pdf_{index}"] = (entry["session_id"], pdf)
@@ -995,7 +1280,7 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
             )
 
 
-def show_photo_details(index: int, entry) -> None:
+def show_photo_details(index: int, entry, weights) -> None:
     result = entry["result"]
 
     if entry["comparison"] is None:
@@ -1005,7 +1290,7 @@ def show_photo_details(index: int, entry) -> None:
         )):
             awsre_row = measure_candidate(
                 entry["original"], entry["mark"], result.recommendation, result.method, result.alpha,
-                attack_model=attack_model,
+                attack_model=attack_model, chosen=(result.method, result.alpha),
             )
         update_entry(index, comparison=[awsre_row])
         entry = st.session_state["home_protect_batch"]["entries"][index]
@@ -1015,17 +1300,13 @@ def show_photo_details(index: int, entry) -> None:
 
     st.success(
         t(
-            "Protected with {m}, α = {a:g}. The difference is invisible to the eye.",
-            "{m}, α = {a:g} ilə qorundu. Fərq gözlə görünmür.",
-        ).format(m=result.method, a=result.alpha)
+            "Protected with {m}, α = {a:g} ({how}). The difference is invisible to the eye.",
+            "{m}, α = {a:g} ilə qorundu ({how}). Fərq gözlə görünmür.",
+        ).format(m=result.method, a=result.alpha, how=(
+            t("domain-priority choice for {c}", "{c} üçün domen-prioritetli seçim").format(
+                c=t(entry["domain"].context.name_en, entry["domain"].context.name_az).lower())
+            if entry.get("domain") is not None else t("AWSRE's choice", "AWSRE-nin seçimi")))
     )
-
-    embedded = entry_embedded(entry)
-    if entry.get("wpsnr") is None:
-        update_entry(index, wpsnr=wpsnr(embedded.luma, embedded.marked_luma))
-        entry = st.session_state["home_protect_batch"]["entries"][index]
-    show_visual_check(index, entry, embedded)
-
     stem = entry["name"].rsplit(".", 1)[0]
     st.download_button(
         t("Download protected photo (PNG)", "Qorunmuş şəkli endir (PNG)"),
@@ -1037,29 +1318,44 @@ def show_photo_details(index: int, entry) -> None:
         key=f"home_protect_download_{index}",
     )
     st.caption(t("Keep the original: verification compares against it.", "Orijinalı saxlayın: yoxlama onunla müqayisə edir."))
-    show_record_written(entry["record"])
 
-    show_metrics(awsre_row, entry["wpsnr"])
+    embedded = entry_embedded(entry)
+    if entry.get("wpsnr") is None:
+        update_entry(index, wpsnr=wpsnr(embedded.luma, embedded.marked_luma))
+        entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("2 · Recommendation: why this strategy?", "2 · Tövsiyə: niyə bu strategiya?"))
+    st.subheader(t("3 · Recommendation: why this strategy?", "3 · Tövsiyə: niyə bu strategiya?"))
+    if entry.get("domain") is not None:
+        show_domain_choice(entry["domain"])
+        st.markdown(t(
+            "**For comparison: what AWSRE would choose without a domain label** (predicted, nothing embedded):",
+            "**Müqayisə üçün: tətbiq etiketi olmadan AWSRE nə seçərdi** (proqnoz, heç nə yeridilməyib):",
+        ))
     show_strategy_grid(result)
+    show_pareto_chart(result)
+    show_choice_explanation(result, weights)
     st.markdown(t("**Prediction vs reality**", "**Proqnoz vs reallıq**"))
     show_measurement_table(comparison)
     show_compare_controls(index, entry)
 
     st.divider()
-    st.subheader(t("3 · Robustness to the 16 training attacks", "3 · 16 təlim hücumuna davamlılıq"))
-    show_robustness_chart(comparison)
+    st.subheader(t("4 · Embedding and check", "4 · Yeridilmə və yoxlama"))
+    show_visual_check(index, entry, embedded)
+    show_record_written(entry["record"])
+    show_metrics(awsre_row, entry["wpsnr"])
     show_extraction(awsre_row, entry["mark"])
 
     st.divider()
-    st.subheader(t("4 · Attack lab", "4 · Hücum laboratoriyası"))
+    st.subheader(t("5 · Attacks", "5 · Hücumlar"))
+    st.markdown(t("**The 16 training attacks: predicted vs measured**", "**16 təlim hücumu: proqnoz və ölçmə**"))
+    show_robustness_chart(comparison)
+    st.markdown(t("**Attack lab**", "**Hücum laboratoriyası**"))
     show_attack_lab(index, entry, embedded)
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("5 · Export and reproduce", "5 · İxrac və təkrarlama"))
+    st.subheader(t("6 · Export and reproduce", "6 · İxrac və təkrarlama"))
     show_export(index, entry, embedded, entry["wpsnr"])
 
 
@@ -1164,13 +1460,24 @@ with protect_tab:
     )
     protect_mark, _ = custom_mark_input("home_protect_logo")
 
+    context_key, weights = priority_panel()
+    decision_key = (context_key, weights)
+    previous = st.session_state.get("home_protect_batch")
+    # Live update: once photos are protected, changing the domain or a
+    # priority re-runs the choice (and the embedding) for the same photos.
+    weights_changed = (
+        previous is not None
+        and previous["names"] == tuple(name for name, _ in photo_inputs)
+        and previous.get("decision_key") != decision_key
+    )
+
     if st.button(
         t("Protect", "Qoru"),
         type="primary",
         use_container_width=True,
         disabled=not photo_inputs,
         key="home_protect_button",
-    ):
+    ) or (weights_changed and photo_inputs):
         entries, skipped, too_large = [], [], []
         progress = st.progress(0.0, text=t("Choosing a strategy for each photo...", "Hər şəkil üçün strategiya seçilir..."))
         for position, (photo_name, load_photo) in enumerate(photo_inputs):
@@ -1180,15 +1487,27 @@ with protect_tab:
                 progress.progress((position + 1) / len(photo_inputs))
                 continue
             try:
-                result = protect(photo, protect_mark, clean_model, strategy_model)
+                domain = None
+                if context_key != UNKNOWN_CONTEXT and min(photo.shape[:2]) >= MIN_SIDE:
+                    rows = measure_alphas(photo, protect_mark)
+                    domain = choose_alpha(rows, DOMAIN_CONTEXTS_BY_KEY[context_key])
+                result = protect(
+                    photo, protect_mark, clean_model, strategy_model, weights=weights,
+                    fixed_strategy=None if domain is None else (domain.method, domain.alpha),
+                )
             except ValueError:
                 skipped.append(photo_name)
             else:
+                fingerprint = run_fingerprint(photo, protect_mark, result.method, result.alpha)
+                fingerprint["decision"] = "domain-priority (3.2)" if domain else "AWSRE (3.3)"
+                fingerprint["context"] = context_key
+                fingerprint["awsre_priority_w_mse_ber_time"] = None if weights is None else list(weights)
                 entries.append({
+                    "domain": domain,
                     "name": photo_name,
                     "session_id": new_session_id(),
                     "created_local": now_local_text(),
-                    "fingerprint": run_fingerprint(photo, protect_mark, result.method, result.alpha),
+                    "fingerprint": fingerprint,
                     "sweep": None,
                     "wpsnr": None,
                     "original": photo,
@@ -1208,6 +1527,8 @@ with protect_tab:
             "entries": entries,
             "skipped": skipped,
             "too_large": too_large,
+            "weights": weights,
+            "decision_key": decision_key,
         }
 
     batch = st.session_state.get("home_protect_batch")
@@ -1273,7 +1594,7 @@ with protect_tab:
             selected = 0
 
         if entries:
-            show_photo_details(selected, entries[selected])
+            show_photo_details(selected, entries[selected], batch.get("weights"))
 
 
 # ============================================================
