@@ -22,7 +22,7 @@ called here, and NOT inside the individual page files (each page file
 guards its own st.set_page_config() call in a try/except so it still works
 if run standalone during development).
 
-Bilingual UI (AZ/EN): the language toggle lives here, in the sidebar,
+Bilingual UI (AZ/EN): the language toggle lives in the masthead (ui_theme.py),
 before the st.Page(...) objects are built, so a language switch is
 reflected in the sidebar page titles on the very same rerun. See i18n.py
 for how it works; every page imports `t()` from there to translate its own
@@ -32,16 +32,17 @@ across page switches within one browser session.
 
 import streamlit as st
 
-from i18n import language_selector, t
+from i18n import t
+from ui_theme import apply_theme, masthead
 
 st.set_page_config(
     page_title="AWSRE Framework",
-    page_icon="🛡️",
-    layout="wide",
-    initial_sidebar_state="expanded",
+    page_icon="assets/favicon.png",
+    layout="centered",
+    initial_sidebar_state="collapsed",
 )
 
-language_selector()
+apply_theme()
 
 if not hasattr(st, "navigation") or not hasattr(st, "Page"):
     st.error(
@@ -65,7 +66,6 @@ if not hasattr(st, "navigation") or not hasattr(st, "Page"):
 home_page = st.Page(
     "pages/0_Home.py",
     title=t("Protect & Verify", "Qoru və Yoxla"),
-    icon="🛡️",
     default=True,
 )
 
@@ -74,5 +74,8 @@ home_page = st.Page(
 # pages/6_Intelligent_Mode.py, pages/3_Embedding.py and pages/7_Comparison.py
 # are no longer registered (the files stay on disk for reference).
 navigation = st.navigation([home_page], position="hidden")
+
+# Title block and the AZ/EN switch (ui_theme.py); the sidebar is hidden.
+masthead()
 
 navigation.run()
