@@ -28,8 +28,8 @@ LANG_STATE_KEY = "awsre_lang"
 DEFAULT_LANG = "az"  # dissertation + primary audience is Azerbaijani
 
 LANGUAGE_LABELS = {
-    "az": "🇦🇿 Azərbaycan",
-    "en": "🇬🇧 English",
+    "az": "Azərbaycanca",
+    "en": "English",
 }
 
 
@@ -65,12 +65,13 @@ def language_selector(container=None, horizontal: bool = True) -> str:
     codes = list(LANGUAGE_LABELS.keys())
     current = get_lang()
     choice = target.radio(
-        "🌐 Dil / Language",
+        "Dil / Language",
         codes,
         index=codes.index(current) if current in codes else 0,
         format_func=lambda c: LANGUAGE_LABELS[c],
         key="awsre_lang_widget",
         horizontal=horizontal,
+        label_visibility="collapsed",
     )
     set_lang(choice)
     return choice
