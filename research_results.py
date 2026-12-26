@@ -15,6 +15,7 @@ import streamlit as st
 
 from core.recommender import MODEL_SUMMARY, TRAINED_METHODS
 from i18n import t
+from ui_theme import abstract
 
 
 def _significance(p: float) -> str:
@@ -276,7 +277,57 @@ def show_dissertation_results() -> None:
     ))
 
 
+ABSTRACT = (
+    "In the dissertation the method and strength (α) of an invisible watermark are chosen for each image "
+    "instead of being fixed by hand. Two approaches are proposed. When the application domain is known, the "
+    "domain-priority algorithm turns the domain's priorities into a weight profile and chooses α; it beat a "
+    "universal fixed α = 15 by 3.39% and 2.23% in two protocols (Table 4.5.6). When it is not known, AWSRE "
+    "predicts each strategy's distortion, wrong bits after attacks and time before embedding, and picks the "
+    "Pareto-optimal strategy nearest the ideal point. On 408,000 observations from 800 host images the "
+    "prediction R² is 0.9963 for MSE and 0.9080 for mean attack BER (Table 4.6.2), and the choice lands on the "
+    "measured Pareto front in 96.52 ± 0.91% of cases over 30 repeated splits (Table 4.6.12). Under random "
+    "user priorities AWSRE deviates 19.1% less from the ideal choice than the best fixed strategy (Table 4.6.13); "
+    "with equal weights it has no advantage, and on other image types the advantage is not kept (Table 4.6.14).",
+    "Dissertasiyada görünməz su nişanının metodu və gücü (α) əl ilə sabitlənmir, hər şəkil üçün seçilir. "
+    "İki yanaşma təklif olunur. Tətbiq sahəsi məlumdursa, domen-prioritetli alqoritm sahənin prioritetlərini "
+    "çəki profilinə çevirib α-nı seçir; o, iki protokolda universal sabit α = 15-dən 3,39% və 2,23% yaxşı "
+    "nəticə verib (Cədvəl 4.5.6). Sahə məlum deyilsə, AWSRE yeridilmədən əvvəl hər strategiyanın təhrifini, "
+    "hücumdan sonrakı səhv bitlərini və vaxtını proqnozlaşdırır və Pareto-optimal strategiyalar arasından "
+    "ideal nöqtəyə ən yaxın olanı seçir. 800 daşıyıcı şəkil üzrə 408 000 müşahidədə proqnozun R²-i MSE üçün "
+    "0,9963, orta hücum BER üçün 0,9080-dir (Cədvəl 4.6.2); seçim 30 təkrarlanan bölgüdə halların "
+    "96,52 ± 0,91%-ində ölçülmüş Pareto cəbhəsinə düşür (Cədvəl 4.6.12). Təsadüfi istifadəçi prioritetlərində AWSRE "
+    "ideal seçimdən ən yaxşı sabit strategiyaya nisbətən 19,1% az sapır (Cədvəl 4.6.13); bərabər çəkilərdə "
+    "üstünlüyü yoxdur, başqa şəkil növlərində isə üstünlük saxlanmır (Cədvəl 4.6.14).",
+)
+
+CITATION_TEXT = (
+    "Vagifli, A. AWSRE: Learning to Recommend Image Watermarking Strategies for Content Authentication. "
+    "In: Proceedings of the 12th International Conference on Signal and Image Processing (SIGI 2026), "
+    "Dubai, UAE, December 26–27, 2026. AIRCC Publishing Corporation."
+)
+
+CITATION_BIBTEX = """@inproceedings{vagifli2026awsre,
+  author    = {Abdurahman Vagifli},
+  title     = {{AWSRE}: Learning to Recommend Image Watermarking Strategies for Content Authentication},
+  booktitle = {Proceedings of the 12th International Conference on Signal and Image Processing (SIGI 2026)},
+  address   = {Dubai, UAE},
+  publisher = {AIRCC Publishing Corporation},
+  year      = {2026}
+}"""
+
+
+def show_citation() -> None:
+    st.subheader(t("How to cite", "Necə istinad etməli"))
+    st.markdown(CITATION_TEXT)
+    st.code(CITATION_BIBTEX, language="bibtex")
+    st.caption(t(
+        "The paper was accepted at SIGI 2026; pages and DOI will be added when the proceedings are published.",
+        "Məqalə SIGI 2026-da qəbul olunub; səhifələr və DOI konfrans materialları dərc olunandan sonra əlavə ediləcək.",
+    ))
+
+
 def show_research_results() -> None:
+    abstract(t("Abstract", "Xülasə"), t(*ABSTRACT))
     show_current_model_results()
     show_dissertation_results()
 
@@ -294,6 +345,9 @@ def show_research_results() -> None:
 
     st.divider()
     show_limitations_and_future_work()
+
+    st.divider()
+    show_citation()
 
 
 def show_frozen_split_tests() -> None:

@@ -13,6 +13,8 @@ Colours used by charts live here so every page draws with the same palette.
 
 from __future__ import annotations
 
+import html
+
 import altair as alt
 import streamlit as st
 
@@ -25,6 +27,7 @@ ACCENT_TINT = "#C5D0DF"
 SECOND = "#9A5B13"      # dark amber: second data series only
 RULE = "#D8DCE2"
 PANEL = "#F3F4F6"
+NEGATIVE = "#8A2B2B"   # verdict "not found" only
 
 # Categorical palette for charts (method colours), accent first.
 PALETTE = [ACCENT, SECOND, "#4F7A5A", "#7A4A7E", "#6B7380", "#4C7BA8"]
@@ -178,6 +181,20 @@ hr {{ border: none !important; margin: 0.8rem 0 !important; }}
 [data-testid="stDataFrame"], [data-testid="stTable"] {{ font-variant-numeric: tabular-nums; }}
 [data-testid="stImageCaption"] {{ color: {MUTED}; font-size: 0.82rem; }}
 
+/* ---- verdict of a check: one clear line first ---- */
+.awsre-verdict {{ border-left: 4px solid {ACCENT}; background: {PANEL}; padding: 0.9rem 1.1rem; margin: 0.4rem 0 1rem 0; }}
+.awsre-verdict.negative {{ border-left-color: {NEGATIVE}; }}
+.awsre-verdict.neutral {{ border-left-color: {MUTED}; }}
+.awsre-verdict .awsre-verdict-title {{
+    font-family: {SERIF}; font-size: 1.5rem; font-weight: 600; color: {INK}; margin: 0; line-height: 1.25;
+}}
+.awsre-verdict .awsre-verdict-detail {{ color: {MUTED}; font-size: 0.95rem; margin: 0.3rem 0 0 0; }}
+
+/* ---- abstract block ---- */
+.awsre-abstract {{ margin: 1.2rem 0 0.6rem 0; padding: 0 0 1rem 0; border-bottom: 1px solid {RULE}; }}
+.awsre-abstract .awsre-abstract-head {{ font-family: {SERIF}; font-weight: 600; font-size: 1.05rem; margin: 0 0 0.3rem 0; }}
+.awsre-abstract p {{ font-family: {SERIF}; font-size: 1.02rem; line-height: 1.65; color: {INK}; max-width: 44em; margin: 0; }}
+
 @media (max-width: 640px) {{
     .awsre-masthead .awsre-title {{ font-size: 2.1rem; }}
     [data-baseweb="tab-list"] {{ gap: 1.1rem; overflow-x: auto; }}
@@ -230,6 +247,7 @@ def apply_theme() -> None:
     """Inject the stylesheet and the chart theme. Call once per run, first."""
     st.markdown(_CSS, unsafe_allow_html=True)
     _register_altair_theme()
+    st.session_state["_awsre_figure_number"] = 0
 
 
 def masthead() -> None:
@@ -249,3 +267,30 @@ def masthead() -> None:
 def lead(text: str) -> None:
     """One short introductory paragraph under the masthead."""
     st.markdown(f'<p class="awsre-lead">{text}</p>', unsafe_allow_html=True)
+
+
+def figure_caption(text: str) -> None:
+    """Caption under a chart, numbered in order of appearance: "Şəkil 3. ..."."""
+    number = st.session_state.get("_awsre_figure_number", 0) + 1
+    st.session_state["_awsre_figure_number"] = number
+    st.caption(t("**Figure {n}.** ", "**Şəkil {n}.** ").format(n=number) + text)
+
+
+def verdict(title: str, detail: str = "", kind: str = "positive") -> None:
+    """The one-line result of a check, shown before any details.
+    kind: positive, negative or neutral. title/detail are the site's own text."""
+    css_class = {"positive": "", "negative": " negative", "neutral": " neutral"}.get(kind, "")
+    detail_html = f'<p class="awsre-verdict-detail">{html.escape(detail)}</p>' if detail else ""
+    st.markdown(
+        f'<div class="awsre-verdict{css_class}"><p class="awsre-verdict-title">{html.escape(title)}</p>{detail_html}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def abstract(heading: str, text: str) -> None:
+    """Abstract-style summary paragraph (site text only)."""
+    st.markdown(
+        f'<div class="awsre-abstract"><p class="awsre-abstract-head">{html.escape(heading)}</p>'
+        f"<p>{html.escape(text)}</p></div>",
+        unsafe_allow_html=True,
+    )
