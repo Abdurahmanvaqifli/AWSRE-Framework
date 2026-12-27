@@ -1384,6 +1384,7 @@ def show_method_comparison(index: int, entry) -> None:
             default=[entry["result"].alpha] if entry["result"].alpha in TRAINED_ALPHAS else [15.0],
             format_func=lambda a: f"{a:g}",
             key=f"home_methods_alphas_{index}",
+            placeholder=t("Choose α values", "α dəyərlərini seçin"),
             help=t("All five take about 30 s.", "Beşi birlikdə təxminən 30 s çəkir."),
         )
     with button_column:

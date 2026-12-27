@@ -18,7 +18,7 @@ import html
 import altair as alt
 import streamlit as st
 
-from i18n import language_selector, t
+from i18n import get_lang, language_selector, t
 
 INK = "#1B1F27"
 MUTED = "#5B6472"
@@ -206,6 +206,35 @@ hr {{ border: none !important; margin: 0.8rem 0 !important; }}
 """
 
 
+# Streamlit's own widget texts (file uploader etc.) are English only in 1.46
+# and cannot be set from Python, so on the Azerbaijani page they are hidden
+# with font-size 0 and the Azerbaijani text is drawn in their place.
+_AZ_WIDGET_CSS = """
+<style>
+[data-testid="stFileUploaderDropzoneInstructions"] > div > span { font-size: 0; }
+[data-testid="stFileUploaderDropzoneInstructions"] > div > span::after {
+    content: "Faylları bura sürüşdürüb atın"; font-size: 1rem;
+}
+[data-testid="stFileUploaderDropzone"]:not(:has(input[multiple])) [data-testid="stFileUploaderDropzoneInstructions"] > div > span::after {
+    content: "Faylı bura sürüşdürüb atın";
+}
+[data-testid="stFileUploaderDropzoneInstructions"] > div > small { font-size: 0; }
+[data-testid="stFileUploaderDropzoneInstructions"] > div > small::after {
+    content: "Hər fayl ən çox 25 MB • PNG, JPG, JPEG, BMP, TIF, TIFF, WEBP"; font-size: 0.875rem;
+}
+[data-testid="stFileUploaderDropzone"]:not(:has(input[accept*=".webp"])) [data-testid="stFileUploaderDropzoneInstructions"] > div > small::after {
+    content: "Hər fayl ən çox 25 MB • PNG, JPG, JPEG, BMP";
+}
+[data-testid="stFileUploaderDropzone"] > button[data-testid="stBaseButton-secondary"] { font-size: 0; white-space: nowrap; }
+[data-testid="stFileUploaderDropzone"] > button[data-testid="stBaseButton-secondary"]::after {
+    content: "Fayl seçin"; font-size: 1rem;
+}
+[data-testid="stFileUploaderPagination"] > small { visibility: hidden; }
+[data-testid="InputInstructions"] { display: none; }
+</style>
+"""
+
+
 def _altair_theme():
     return {
         "config": {
@@ -246,6 +275,8 @@ def _register_altair_theme() -> None:
 def apply_theme() -> None:
     """Inject the stylesheet and the chart theme. Call once per run, first."""
     st.markdown(_CSS, unsafe_allow_html=True)
+    if get_lang() == "az":
+        st.markdown(_AZ_WIDGET_CSS, unsafe_allow_html=True)
     _register_altair_theme()
     st.session_state["_awsre_figure_number"] = 0
 
