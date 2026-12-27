@@ -85,14 +85,15 @@ from core.recommender import load_models as _load_models_uncached
 from i18n import t
 from research_results import show_research_results
 from dissertation_page import show_dissertation
+from ui_theme import ACCENT, ACCENT_TINT, INK, PALETTE, SECOND, figure_caption, lead, verdict
 
 try:
-    st.set_page_config(page_title="AWSRE", page_icon="🛡️", layout="centered")
+    st.set_page_config(page_title="AWSRE", page_icon="assets/favicon.png", layout="centered")
 except st.errors.StreamlitAPIException:
     pass
 
-TEAL = "#0A6C70"
-ORANGE = "#B0501F"
+TEAL = ACCENT  # name kept from the old teal theme
+ORANGE = SECOND
 PHOTO_TYPES = ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"]
 
 # Photos larger than this are refused (memory and time on the free server).
@@ -182,7 +183,7 @@ def attack_label(attack: str, parameter: float) -> str:
 
 
 def strategy_name(row) -> str:
-    return ("🏆 " if row.is_awsre else "") + f"{row.method}, α = {row.alpha:g}"
+    return ("★ " if row.is_awsre else "") + f"{row.method}, α = {row.alpha:g}"
 
 
 MARK_DEFAULT = "default"
@@ -278,6 +279,19 @@ def show_record_written(record: dict) -> None:
         ).format(a=author, d=created, m=record["method"], al=record["alpha"])
     )
     st.caption(t(*METADATA_WARNING))
+
+
+def record_status_text(check) -> str:
+    """One sentence on the file's author record, for the verdict line."""
+    if check is None or not check.present:
+        return t("The file has no AWSRE author record.", "Faylda AWSRE müəllif qeydi yoxdur.")
+    if check.broken:
+        return t("Its author record is damaged.", "Müəllif qeydi zədələnib.")
+    if check.signature_ok and check.pixels_ok:
+        return t("Its author record is signed and unchanged.", "Müəllif qeydi imzalıdır və dəyişdirilməyib.")
+    if check.signature_ok:
+        return t("Its author record is signed, but the pixels were changed.", "Müəllif qeydi imzalıdır, amma piksellər dəyişdirilib.")
+    return t("Its author record's signature does not match.", "Müəllif qeydinin imzası uyğun gəlmir.")
 
 
 def show_record_check(check) -> None:
@@ -482,7 +496,7 @@ def show_strategy_grid(result) -> None:
     # robustness below. Showing PSNR alone made the highest-PSNR cell look
     # like the obvious winner.
     grid["label"] = [
-        ("🏆 " if win else ("✓ " if pareto else "")) + f"{psnr:.1f} dB"
+        ("★ " if win else ("✓ " if pareto else "")) + f"{psnr:.1f} dB"
         for win, pareto, psnr in zip(grid["is_winner"], grid["pareto_optimal"], grid["pred_clean_psnr"])
     ]
     grid["ber_label"] = grid["pred_mean_attack_ber"].map(lambda ber: t("{b:.1%} wrong", "{b:.1%} səhv").format(b=ber))
@@ -496,7 +510,7 @@ def show_strategy_grid(result) -> None:
         color=alt.Color(
             "pred_clean_psnr:Q",
             legend=None,
-            scale=alt.Scale(scheme=alt.SchemeParams(name="tealblues", extent=[0.05, 0.5]), zero=False),
+            scale=alt.Scale(scheme=alt.SchemeParams(name="blues", extent=[0.05, 0.5]), zero=False),
         ),
         tooltip=[
             alt.Tooltip("method:N", title=t("Method", "Metod")),
@@ -510,20 +524,20 @@ def show_strategy_grid(result) -> None:
         .mark_rect(fill=None, stroke=TEAL, strokeWidth=4)
         .encode(x=alt.X("alpha_label:N", sort=alpha_order), y=alt.Y("method:N", sort=shown_methods))
     )
-    text = base.mark_text(fontSize=13, fontWeight="bold", dy=-8).encode(text="label:N", color=alt.value("#13201F"))
+    text = base.mark_text(fontSize=13, fontWeight="bold", dy=-8).encode(text="label:N", color=alt.value(INK))
     ber_text = base.mark_text(fontSize=11, dy=9).encode(text="ber_label:N", color=alt.value("#7A2E0E"))
     st.altair_chart(
         (cells + winner_box + text + ber_text).properties(height=64 * len(shown_methods) + 36),
         use_container_width=True,
     )
-    st.caption(
+    figure_caption(
         t(
             "Each cell: predicted PSNR (dB, higher = more invisible) and predicted "
             "wrong bits after attacks (lower = more robust). The highest PSNR is "
             "not automatically best: it usually comes with more wrong bits. ✓ = "
             "Pareto-optimal: no other strategy is "
             "predicted to be at least as good on all three objectives (distortion, "
-            "wrong bits after attacks, time) and better on one. 🏆 = among the ✓, "
+            "wrong bits after attacks, time) and better on one. ★ = among the ✓, "
             "the one closest to the ideal point with your priority weights: AWSRE's choice.",
             "Hər hüceyrə: proqnozlaşdırılan PSNR (dB, yüksək = daha görünməz) və "
             "hücumdan sonra proqnozlaşdırılan səhv bitlər (aşağı = daha davamlı). "
@@ -531,7 +545,7 @@ def show_strategy_grid(result) -> None:
             "gəlir. ✓ = Pareto-optimal: heç bir "
             "başqa strategiyanın üç meyarın (təhrif, hücumdan sonra səhv bitlər, "
             "vaxt) hamısında ən azı onun qədər yaxşı və birində daha yaxşı olacağı "
-            "proqnozlaşdırılmır. 🏆 = ✓-lar arasında prioritet çəkilərinizlə ideal "
+            "proqnozlaşdırılmır. ★ = ✓-lar arasında prioritet çəkilərinizlə ideal "
             "nöqtəyə ən yaxın olan: AWSRE-nin seçimi.",
         )
     )
@@ -564,7 +578,7 @@ def show_measurement_table(comparison) -> None:
 
     columns = {t("Metric", "Göstərici"): [label for label, *_ in metrics]}
     for row in comparison:
-        name = ("🏆 " if row.is_awsre else "") + f"{row.method} α{row.alpha:g}"
+        name = ("★ " if row.is_awsre else "") + f"{row.method} α{row.alpha:g}"
         columns[f"{name} · " + t("predicted", "proqnoz")] = [fmt(f, getattr(row, p)) for _, p, _, f in metrics]
         columns[f"{name} · real"] = [fmt(f, getattr(row, r)) for _, _, r, f in metrics]
     st.dataframe(pd.DataFrame(columns), hide_index=True, use_container_width=True)
@@ -624,12 +638,33 @@ def show_measurement_table(comparison) -> None:
     st.caption(caption)
 
 
+ATTACK_CATEGORIES = {
+    "jpeg": ("Compression", "Sıxılma"),
+    "gaussian_noise": ("Noise", "Küy"),
+    "salt_pepper": ("Noise", "Küy"),
+    "gaussian_blur": ("Filtering", "Filtrləmə"),
+    "sharpen": ("Filtering", "Filtrləmə"),
+    "crop": ("Geometric", "Həndəsi"),
+    "rotation": ("Geometric", "Həndəsi"),
+    "scale": ("Geometric", "Həndəsi"),
+    "brightness": ("Photometric", "Fotometrik"),
+    "contrast": ("Photometric", "Fotometrik"),
+    "gamma": ("Photometric", "Fotometrik"),
+}
+
+
+def attack_category(attack: str) -> str:
+    return t(*ATTACK_CATEGORIES.get(attack, ("Other", "Digər")))
+
+
 def show_robustness_chart(comparison) -> None:
     order = [attack_label(a, p) for a, p in TRAINING_ATTACKS]
+    categories = list(dict.fromkeys(attack_category(a) for a, _ in TRAINING_ATTACKS))
     data = pd.DataFrame(
         [
             {
                 "attack": attack_label(outcome.attack, outcome.parameter),
+                "category": attack_category(outcome.attack),
                 "strategy": strategy_name(row),
                 "ber": outcome.ber,
                 "predicted_ber": outcome.predicted_ber,
@@ -639,9 +674,10 @@ def show_robustness_chart(comparison) -> None:
         ]
     )
     strategies = [strategy_name(row) for row in comparison]
-    palette = [TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72"]
-    bars = alt.Chart(data).mark_bar().encode(
-        x=alt.X("attack:N", sort=order, title=None, axis=alt.Axis(labelAngle=-45)),
+    palette = PALETTE[:5]
+    base = alt.Chart(data)
+    bars = base.mark_bar().encode(
+        x=alt.X("attack:N", sort=order, title=None, axis=alt.Axis(labelAngle=-45, labelOverlap=False)),
         xOffset=alt.XOffset("strategy:N", sort=strategies),
         y=alt.Y(
             "ber:Q",
@@ -661,8 +697,8 @@ def show_robustness_chart(comparison) -> None:
             alt.Tooltip("ber:Q", title=t("Wrong bits", "Səhv bitlər"), format=".1%"),
         ],
     )
-    predicted_marks = alt.Chart(data.dropna(subset=["predicted_ber"])).mark_tick(
-        color="#13201F", thickness=2, size=10
+    predicted_marks = base.transform_filter("isValid(datum.predicted_ber)").mark_tick(
+        color=INK, thickness=2, size=10
     ).encode(
         x=alt.X("attack:N", sort=order),
         xOffset=alt.XOffset("strategy:N", sort=strategies),
@@ -673,11 +709,26 @@ def show_robustness_chart(comparison) -> None:
             alt.Tooltip("predicted_ber:Q", title=t("Predicted wrong bits", "Proqnoz səhv bitlər"), format=".1%"),
         ],
     )
-    threshold = alt.Chart(pd.DataFrame({"y": [FOUND_BER_THRESHOLD]})).mark_rule(
-        strokeDash=[5, 4], color="#888888"
-    ).encode(y="y:Q")
-    st.altair_chart((bars + predicted_marks + threshold).properties(height=300), use_container_width=True)
-    st.caption(
+    threshold = base.mark_rule(strokeDash=[5, 4], color="#888888").encode(y=alt.datum(FOUND_BER_THRESHOLD))
+    # One panel per attack category (grouped as in the WAVES benchmark); each
+    # panel's width follows the number of attacks in it.
+    counts = data.drop_duplicates("attack").groupby("category")["attack"].count()
+    total_width = 700
+    panels = []
+    for position, category in enumerate(categories):
+        layer = (bars + predicted_marks + threshold).transform_filter(alt.datum.category == category)
+        if position > 0:
+            layer = layer.encode(y=alt.Y("ber:Q", axis=None, scale=alt.Scale(domain=[0, 0.6])))
+        panels.append(
+            layer.properties(
+                width=int(total_width * counts.get(category, 1) / len(order)),
+                height=260,
+                title=alt.TitleParams(category, anchor="middle", fontSize=13, fontWeight=600, font="Source Serif, Georgia, serif"),
+            )
+        )
+    chart = alt.hconcat(*panels, spacing=8).resolve_scale(y="shared")
+    st.altair_chart(chart, use_container_width=False)
+    figure_caption(
         t(
             "Bars: measured (each strategy embedded, attacked and extracted). Black "
             "ticks: the attack model's prediction for the same attack, made before "
@@ -759,7 +810,7 @@ def regime_name(key: str) -> str:
 
 def priority_panel():
     """Returns (context key, AWSRE priority weights or None, attack regime key)."""
-    st.subheader(t("2 · Priorities", "2 · Prioritetlər"))
+    st.subheader(t("2. Priorities", "2. Prioritetlər"))
     st.caption(t(
         "As in the dissertation (3.4): if the application domain is known, its priorities choose α "
         "(domain-priority mode, 3.2); if not, AWSRE chooses the method and α from the photo's "
@@ -855,10 +906,14 @@ def show_domain_choice(domain) -> None:
         x=alt.X("alpha:O", title="α"),
         y=alt.Y("utility:Q", title=t("Utility U_c(α) (higher is better)", "Faydalılıq U_c(α) (yüksək daha yaxşı)"),
                 scale=alt.Scale(domain=[0, 1])),
-        color=alt.condition(alt.datum.chosen, alt.value(TEAL), alt.value("#B9CFCD")),
+        color=alt.condition(alt.datum.chosen, alt.value(TEAL), alt.value(ACCENT_TINT)),
         tooltip=[alt.Tooltip("alpha:O", title="α"), alt.Tooltip("utility:Q", title="U", format=".3f")],
     )
     st.altair_chart(bars.properties(height=220), use_container_width=True)
+    figure_caption(t(
+        "Utility U_c(α) of each tested α on this photo under the selected domain profile; the dark bar is α*.",
+        "Seçilmiş domen profilində bu şəkil üçün hər sınanan α-nın faydalılığı U_c(α); tünd sütun α*-dır.",
+    ))
     st.dataframe(
         [
             {
@@ -1042,7 +1097,7 @@ def show_dynamic_alpha(index: int, entry) -> None:
         borders = alt.Chart(pd.DataFrame({"step": [STEPS_PER_REGIME * i for i in range(1, len(REGIMES))]})).mark_rule(
             strokeDash=[4, 4], color="#888").encode(x="step:Q")
         st.altair_chart((line + borders).properties(height=200), use_container_width=True)
-        st.caption(t(
+        figure_caption(t(
             "α chosen by the continuous rule in the first run; dashed lines: regime changes R1 → R2 → R3 → R4.",
             "Birinci icrada davamlı qaydanın seçdiyi α; qırıq xətlər: rejim dəyişmələri R1 → R2 → R3 → R4.",
         ))
@@ -1113,17 +1168,17 @@ def show_pareto_chart(result) -> None:
     )
     points = base.mark_point(size=110, filled=True).encode(
         color=alt.Color("method:N", title=t("Method", "Üsul"), sort=TRAINED_METHODS,
-                        scale=alt.Scale(range=[TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72"])),
+                        scale=alt.Scale(range=PALETTE[:5])),
         shape=alt.Shape("front:N", title=None,
                         scale=alt.Scale(domain=[t("Pareto-optimal", "Pareto-optimal"), t("dominated", "üstələnmiş")],
                                         range=["circle", "cross"])),
     )
-    labels = base.mark_text(dy=-11, fontSize=10, color="#13201F").encode(text="alpha_text:N")
-    chosen = alt.Chart(candidates[candidates["chosen"]]).mark_point(size=520, stroke="#13201F", strokeWidth=2.5).encode(
+    labels = base.mark_text(dy=-11, fontSize=10, color=INK).encode(text="alpha_text:N")
+    chosen = alt.Chart(candidates[candidates["chosen"]]).mark_point(size=520, stroke=INK, strokeWidth=2.5).encode(
         x="pred_clean_psnr:Q", y="pred_mean_attack_ber:Q"
     )
     st.altair_chart((points + labels + chosen).properties(height=340), use_container_width=True)
-    st.caption(
+    figure_caption(
         t(
             "Each point is one strategy (method, number = α), as predicted for this photo before "
             "embedding. Right and up is better on both axes. The ring marks AWSRE's choice. The "
@@ -1376,14 +1431,14 @@ def show_method_comparison(index: int, entry) -> None:
     points = base.mark_point(size=120, filled=True).encode(
         color=alt.Color("method:N", title=t("Method", "Üsul"), sort=ALL_METHODS,
                         scale=alt.Scale(domain=ALL_METHODS,
-                                        range=[TEAL, ORANGE, "#6B5CA5", "#8A8F2E", "#A23B72", "#3B7DD8"])),
+                                        range=PALETTE)),
         shape=alt.Shape("group:N", title=None),
     )
-    labels = base.mark_text(dy=-11, fontSize=10, color="#13201F").encode(text="alpha_text:N")
-    ring = alt.Chart(frame[frame["chosen"]]).mark_point(size=520, stroke="#13201F", strokeWidth=2.5).encode(
+    labels = base.mark_text(dy=-11, fontSize=10, color=INK).encode(text="alpha_text:N")
+    ring = alt.Chart(frame[frame["chosen"]]).mark_point(size=520, stroke=INK, strokeWidth=2.5).encode(
         x="psnr:Q", y="ber:Q")
     st.altair_chart((points + labels + ring).properties(height=340), use_container_width=True)
-    st.caption(t(
+    figure_caption(t(
         "Each point is one strategy (number = α), measured on this photo. Right and up is better. "
         "The ring is AWSRE's choice. α is each method's own strength scale, so equal α does not mean "
         "equal distortion.",
@@ -1394,7 +1449,7 @@ def show_method_comparison(index: int, entry) -> None:
     st.dataframe(
         [
             {
-                t("Method", "Üsul"): ("🏆 " if r["chosen"] else "") + r["method"],
+                t("Method", "Üsul"): ("★ " if r["chosen"] else "") + r["method"],
                 "α": r["alpha_text"],
                 "PSNR (dB)": f"{r['psnr']:.2f}",
                 "WPSNR (dB)": f"{r['wpsnr']:.2f}",
@@ -1608,8 +1663,8 @@ def show_attack_lab(index: int, entry, embedded) -> None:
                     t("Attack", "Hücum"): t(*ATTACK_NAMES[o.attack]),
                     t("Setting", "Ayar"): attack_label(o.attack, o.parameter),
                     "BER": f"{o.ber:.1%}",
-                    t("Result", "Nəticə"): ("✅ " + t("detected", "aşkarlandı")) if o.found
-                    else ("❌ " + t("not detected", "aşkarlanmadı")),
+                    t("Result", "Nəticə"): ("✓ " + t("detected", "aşkarlandı")) if o.found
+                    else ("✗ " + t("not detected", "aşkarlanmadı")),
                 }
                 for o in sweep
             ]
@@ -1738,7 +1793,7 @@ def show_export(index: int, entry, embedded, wpsnr_value: float) -> None:
                         t("Metric", "Göstərici"): name,
                         t("First run", "İlk icra"): f"{first:.6g}",
                         t("Re-run", "Təkrar icra"): f"{second:.6g}",
-                        t("Same", "Eyni"): "✅" if first == second else "❌",
+                        t("Same", "Eyni"): "✓" if first == second else "✗",
                     }
                     for name, first, second in rows
                 ],
@@ -1796,7 +1851,7 @@ def show_photo_details(index: int, entry, weights) -> None:
         entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("3 · Recommendation: why this strategy?", "3 · Tövsiyə: niyə bu strategiya?"))
+    st.subheader(t("3. Recommendation: why this strategy?", "3. Tövsiyə: niyə bu strategiya?"))
     if entry.get("domain") is not None:
         show_domain_choice(entry["domain"])
         show_dynamic_alpha(index, entry)
@@ -1813,7 +1868,7 @@ def show_photo_details(index: int, entry, weights) -> None:
     show_compare_controls(index, entry)
 
     st.divider()
-    st.subheader(t("4 · Embedding and check", "4 · Yeridilmə və yoxlama"))
+    st.subheader(t("4. Embedding and check", "4. Yeridilmə və yoxlama"))
     show_visual_check(index, entry, embedded)
     show_record_written(entry["record"])
     show_metrics(awsre_row, entry["wpsnr"])
@@ -1823,7 +1878,7 @@ def show_photo_details(index: int, entry, weights) -> None:
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("5 · Attacks", "5 · Hücumlar"))
+    st.subheader(t("5. Attacks", "5. Hücumlar"))
     st.markdown(t("**The 16 training attacks: predicted vs measured**", "**16 təlim hücumu: proqnoz və ölçmə**"))
     show_robustness_chart(comparison)
     st.markdown(t("**Attack lab**", "**Hücum laboratoriyası**"))
@@ -1831,12 +1886,12 @@ def show_photo_details(index: int, entry, weights) -> None:
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("6 · Method comparison", "6 · Üsulların müqayisəsi"))
+    st.subheader(t("6. Method comparison", "6. Üsulların müqayisəsi"))
     show_method_comparison(index, entry)
     entry = st.session_state["home_protect_batch"]["entries"][index]
 
     st.divider()
-    st.subheader(t("7 · Export and reproduce", "7 · İxrac və təkrarlama"))
+    st.subheader(t("7. Export and reproduce", "7. İxrac və təkrarlama"))
     show_export(index, entry, embedded, entry["wpsnr"])
 
 
@@ -1845,8 +1900,7 @@ def show_photo_details(index: int, entry, weights) -> None:
 # HEADER
 # ============================================================
 
-st.title("AWSRE")
-st.markdown(
+lead(
     t(
         "Add an invisible watermark to your photos, and check later whether a copy carries it.",
         "Şəkillərinizə görünməz su nişanı əlavə edin və sonra hər hansı nüsxədə onun olub-olmadığını yoxlayın.",
@@ -1884,7 +1938,7 @@ with dissertation_tab:
 # ============================================================
 
 with protect_tab:
-    st.subheader(t("1 · Photo and watermark", "1 · Şəkil və su nişanı"))
+    st.subheader(t("1. Photo and watermark", "1. Şəkil və su nişanı"))
     source = st.radio(
         t("Photo source", "Şəklin mənbəyi"),
         ["upload", "sample"],
@@ -2114,16 +2168,12 @@ with verify_tab:
             key="home_verify_original",
         )
 
-    if suspect_file is not None:
-        show_record_check(read_record(suspect_file.getvalue()))
-        st.markdown(t("#### Invisible watermark", "#### Görünməz su nişanı"))
-        if original_file is None:
-            st.caption(t(
-                "Upload your original photo as well to look for the watermark in the pixels.",
-                "Su nişanını piksellərdə axtarmaq üçün orijinal şəklinizi də yükləyin.",
-            ))
-
     verify_mark, _ = custom_mark_input("home_verify_logo")
+    if suspect_file is not None and original_file is None:
+        st.caption(t(
+            "Upload your original photo as well to look for the watermark in the pixels.",
+            "Su nişanını piksellərdə axtarmaq üçün orijinal şəklinizi də yükləyin.",
+        ))
 
     if st.button(
         t("Verify", "Yoxla"),
@@ -2145,27 +2195,42 @@ with verify_tab:
         suspect_file.name if suspect_file else None,
         original_file.name if original_file else None,
     )
-    if saved is not None and saved["names"] == current_names:
-        outcome = saved["outcome"]
+    record_check = read_record(suspect_file.getvalue()) if suspect_file is not None else None
+    has_result = saved is not None and saved["names"] == current_names
 
+    # 1. The verdict, in one line, before any details.
+    if has_result:
+        outcome = saved["outcome"]
+        record_line = record_status_text(record_check)
         if outcome.identical:
-            st.info(
-                t(
-                    "This is the original photo itself, so there is no watermark to find.",
-                    "Bu, orijinal şəklin özüdür, ona görə tapılacaq su nişanı yoxdur.",
-                )
+            verdict(
+                t("This is the original photo itself", "Bu, orijinal şəklin özüdür"),
+                t("There is no watermark to find. ", "Tapılacaq su nişanı yoxdur. ") + record_line,
+                kind="neutral",
             )
         elif outcome.found:
-            st.success(t("Watermark found", "Su nişanı tapıldı"))
-            match_column, expected_column, found_column = st.columns([1.2, 1, 1])
-            with match_column:
-                st.metric(t("Match", "Uyğunluq"), f"{outcome.match_percent:.0f}%")
+            verdict(
+                t("Watermark found", "Su nişanı tapıldı"),
+                t("{m:.0f}% of the 1,024 bits match your mark. ", "1 024 bitin {m:.0f}%-i nişanınızla uyğundur. ").format(
+                    m=outcome.match_percent
+                ) + record_line,
+                kind="positive",
+            )
+            expected_column, found_column, _ = st.columns([1, 1, 2])
             with expected_column:
                 st.image(mark_preview(saved["mark"]), caption=t("Your mark", "Sizin nişan"), width=128)
             with found_column:
                 st.image(mark_preview(outcome.extracted_mark), caption=t("Found in the photo", "Şəkildə tapılan"), width=128)
         else:
-            st.error(t("No watermark found", "Su nişanı tapılmadı"))
+            verdict(
+                t("No watermark found", "Su nişanı tapılmadı"),
+                t(
+                    "At best {m:.0f}% of the bits match; at least {need:.0f}% are needed. ",
+                    "Ən yaxşı halda bitlərin {m:.0f}%-i uyğundur; ən azı {need:.0f}% lazımdır. ",
+                ).format(m=outcome.match_percent, need=100 * (1 - FOUND_BER_THRESHOLD)) + record_line
+                if np.isfinite(outcome.ber) else record_line,
+                kind="negative",
+            )
             st.caption(
                 t(
                     "Either this copy was never protected with this original, or it was "
@@ -2175,6 +2240,13 @@ with verify_tab:
                 )
             )
 
+    # 2. The author record from the file's metadata, as a card.
+    if record_check is not None:
+        with st.container(border=True):
+            show_record_check(record_check)
+
+    if has_result:
+        outcome = saved["outcome"]
         with st.expander(t("How this was decided", "Bu necə müəyyən edildi")):
             st.markdown(
                 t(

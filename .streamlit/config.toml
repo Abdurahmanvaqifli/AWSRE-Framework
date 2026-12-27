@@ -1,12 +1,22 @@
-# AWSRE visual theme (same teal as the presentation site).
+# AWSRE visual theme: academic (see ui_theme.py for the rest of the style).
 [theme]
 base = "light"
-primaryColor = "#0A6C70"
+primaryColor = "#1D3F6E"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F4"
-textColor = "#13201F"
-font = "sans serif"
+secondaryBackgroundColor = "#F3F4F6"
+textColor = "#1B1F27"
+linkColor = "#1D3F6E"
+borderColor = "#D8DCE2"
+dataframeBorderColor = "#E3E6EA"
+baseRadius = "3px"
+buttonRadius = "3px"
+showWidgetBorder = true
+font = "sans-serif"
+headingFont = "serif"  # Streamlit's bundled Source Serif 4
 
 [server]
 # Upload limit per file (MB); the page also refuses photos over 24 megapixels.
 maxUploadSize = 25
+
+[client]
+toolbarMode = "minimal"
