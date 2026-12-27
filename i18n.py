@@ -34,7 +34,12 @@ LANGUAGE_LABELS = {
 
 
 def get_lang() -> str:
-    """Current UI language code ("az" or "en")."""
+    """Current UI language code ("az" or "en"). The switch's own value wins, so
+    code that runs before the switch is drawn (the theme CSS) already sees a
+    language change on the same rerun."""
+    widget_value = st.session_state.get("awsre_lang_widget")
+    if widget_value in LANGUAGE_LABELS:
+        return widget_value
     return st.session_state.get(LANG_STATE_KEY, DEFAULT_LANG)
 
 
